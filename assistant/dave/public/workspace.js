@@ -7,9 +7,9 @@ let workspaceVersion = 0;
 const chat = setupChat(api, run);
 const connections = setupConnections(api, run, submit);
 
-async function api(path, method = "GET", data) {
+async function api(path, method = "GET", data, signal) {
   const response = await fetch("." + path, {
-    method,
+    method, signal,
     headers: data ? { "Content-Type": "application/json" } : undefined,
     body: data ? JSON.stringify(data) : undefined,
   });
@@ -71,12 +71,13 @@ function localTime(value) {
   return new Date(value).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 }
 
-async function load() {
+async function load(initialConfig) {
   let data;
   try {
     data = await api("/workspace");
   } catch (error) {
     if (error.status !== 401) throw error;
+    if (initialConfig instanceof Promise) await initialConfig;
     byId("workspace").hidden = true;
     byId("auth-shell").hidden = false;
     workspaceVersion += 1;
@@ -140,11 +141,29 @@ async function loadAdmin() {
   }
 }
 
-submit("auth", async (data, button) => {
-  const action = button?.name === "register" ? "register" : "login";
+let registering = false;
+let inviteRequired = false;
+function setRegistration(enabled) {
+  registering = enabled;
+  const form = byId("auth");
+  const invite = form.elements.invite_code;
+  invite.required = enabled && inviteRequired;
+  invite.disabled = byId("invite-label").hidden = !invite.required;
+  invite.value = form.elements.password.value = "";
+  form.elements.password.autocomplete = enabled ? "new-password" : "current-password";
+  byId("auth-title").textContent = enabled ? "Create your Dave account" : "Sign in to Dave";
+  byId("auth-submit").textContent = enabled ? "Create account" : "Sign in";
+  byId("auth-switch").textContent = enabled ? "Back to sign in" : "Create account";
+  notice.textContent = "";
+}
+byId("auth-switch").onclick = () => setRegistration(!registering);
+submit("auth", async (data) => {
+  const action = registering ? "register" : "login";
+  byId("auth-switch").disabled = true;
   try {
     await api(`/auth/${action}`, "POST", Object.fromEntries(data));
   } finally {
+    byId("auth-switch").disabled = false;
     byId("auth").elements.password.value = "";
     byId("auth").elements.invite_code.value = "";
   }
@@ -154,6 +173,7 @@ submit("auth", async (data, button) => {
 byId("logout").addEventListener("click", run(async () => {
   connections.stop();
   await api("/auth/logout", "POST");
+  setRegistration(false);
   for (const form of document.forms) form.reset();
   if ("speechSynthesis" in window) window.speechSynthesis.cancel();
   await load();
@@ -228,9 +248,11 @@ theme.addEventListener("change", () => {
 });
 
 void run(async () => {
-  const config = await api("/preview/config");
-  byId("invite-label").hidden = !config.invite_required;
-  byId("temporary-preview").hidden = !config.temporary_storage;
-  await load();
+  const config = api("/preview/config").then(settings => {
+    inviteRequired = settings.invite_required;
+    byId("auth-preview").hidden = !settings.temporary_storage;
+    byId("temporary-preview").hidden = !settings.temporary_storage;
+  });
+  await Promise.all([config, load(config)]);
 })();
 window.setInterval(() => { if (!document.hidden || connections.armed()) void showDue().catch(() => {}); }, 15000);

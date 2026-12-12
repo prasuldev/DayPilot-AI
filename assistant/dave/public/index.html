@@ -14,11 +14,12 @@
   <div id="auth-shell" class="auth-shell" hidden>
     <div class="auth-art"><span class="orb" aria-hidden="true"></span><strong>dave<span>.ai</span></strong><p>DayPilot AI · Your conversations and plans, together.</p></div>
     <form id="auth" class="auth-card">
-      <h1>Sign in to Dave</h1>
+      <h1 id="auth-title">Sign in to Dave</h1>
+      <p id="auth-preview" class="preview-note" hidden>Temporary preview. Use test data only. Accounts and plans reset when the service restarts.</p>
       <label>Email <input name="email" type="email" autocomplete="username" required></label>
       <label>Password (12+ characters) <input name="password" type="password" autocomplete="current-password" minlength="12" maxlength="128" required></label>
-      <label id="invite-label" hidden>Preview invite code <input name="invite_code" type="password" maxlength="128" autocomplete="off"></label>
-      <div class="actions"><button>Sign in</button><button name="register" class="subtle">Create account</button></div>
+      <label id="invite-label" hidden>Preview invite code <input name="invite_code" type="password" maxlength="128" autocomplete="off" disabled></label>
+      <div class="actions"><button id="auth-submit">Sign in</button><button id="auth-switch" type="button" class="subtle">Create account</button></div>
     </form>
   </div>
 
@@ -155,6 +156,7 @@
             <label class="chip"><input name="search" type="checkbox"> Search web</label>
             <label class="chip"><input name="memory" type="checkbox"> Memory</label>
             <span class="spacer"></span>
+            <button id="voice-mute" type="button" class="subtle" aria-pressed="false" hidden>Mute</button>
             <button id="voice-call" type="button" aria-pressed="false">Talk to Dave</button>
             <button id="dictate" type="button" class="subtle" hidden>Dictate</button>
             <button id="send-message" type="submit" aria-label="Send message">↑</button>

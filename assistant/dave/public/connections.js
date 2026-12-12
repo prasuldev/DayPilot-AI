@@ -72,7 +72,20 @@ export function setupConnections(api, run, submit) {
   }
   el('load-campaigns').onclick=run(campaigns);
   submit('campaign',async data=>{await api('/admin/campaigns','POST',Object.fromEntries(data));el('campaign').reset();await campaigns();});
+  let call;
+  const mute = el('voice-mute');
+  mute.onclick = () => {
+    const muted = mute.getAttribute('aria-pressed') !== 'true';
+    stream?.getAudioTracks().forEach(track => { track.enabled = !muted; });
+    mute.setAttribute('aria-pressed', String(muted));
+    mute.textContent = muted ? 'Unmute' : 'Mute';
+  };
   function stopVoice() {
+    call?.abort();
+    call = null;
+    mute.hidden = true;
+    mute.setAttribute('aria-pressed','false');
+    mute.textContent = 'Mute';
     clearTimeout(timeout);
     stream?.getTracks().forEach(track => track.stop()); stream=null;
     if(peer) { peer.onconnectionstatechange=null; peer.close(); peer=null; }
@@ -82,21 +95,28 @@ export function setupConnections(api, run, submit) {
     el('call-status').textContent='';
   }
   el('voice-call').onclick=run(async()=>{
-    if(peer) { stopVoice(); return; }
-    const status=await api('/integrations/status');
-    if(!status.available.voice) throw new Error('Voice calls are unavailable until the AI provider is connected.');
-    if(!status.email_verified) throw new Error('Verify your email in Connections to start a voice call.');
-    if(peer || el('voice-call').disabled || el('workspace').hidden) return;
-    el('voice-call').disabled=true;
+    if(call) { stopVoice(); return; }
+    const attempt = call = new AbortController();
+    const {signal} = attempt;
+    el('voice-call').textContent='Cancel call';
     el('call-status').textContent='Connecting voice…';
     try {
+    const status=await api('/integrations/status','GET',undefined,signal);
+    if(signal.aborted) return;
+    if(!status.available.voice) throw new Error('Voice calls are unavailable until the AI provider is connected.');
+    if(!status.email_verified) throw new Error('Verify your email in Connections to start a voice call.');
+
       if(!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) throw new Error('Voice needs a supported browser on HTTPS.');
-      stream=await navigator.mediaDevices.getUserMedia({audio:true});
+      const input=await navigator.mediaDevices.getUserMedia({audio:true});
+      if(signal.aborted) { input.getTracks().forEach(track=>track.stop()); return; }
+      stream=input;
+      mute.hidden=false;
       peer=new RTCPeerConnection();
-      peer.ontrack=event=>{el('voice-audio').srcObject=event.streams[0];};
+      peer.ontrack=event=>{if(signal.aborted) return;el('voice-audio').srcObject=event.streams[0];};
       stream.getTracks().forEach(track=>peer.addTrack(track,stream));
       const channel=peer.createDataChannel('oai-events');
       channel.onmessage=event=>{
+        if(signal.aborted) return;
         const message=JSON.parse(event.data);
         if(message.type==='response.function_call_arguments.done') {
           const paths={create_task:'/tasks',create_reminder:'/reminders',save_memory:'/memories',create_calendar_event:'/integrations/calendar'};
@@ -105,25 +125,30 @@ export function setupConnections(api, run, submit) {
           let args;
           try {args=JSON.parse(message.arguments);} catch {reply({error:'Invalid action arguments'});return;}
           review('Approve Dave’s action?', `${message.name.replaceAll('_',' ')}\n\n${JSON.stringify(args,null,2)}`,async()=>{
-            try {const result=await api(paths[message.name],'POST',args);reply({success:true,result});el('notice').textContent='Dave completed the approved action. Reopen your workspace to refresh.';}
+            if(signal.aborted) return;
+            try {const result=await api(paths[message.name],'POST',args);reply({success:true,result});if(!signal.aborted) document.dispatchEvent(new Event('refresh-tools'));}
             catch(error) {reply({error:error.message});throw error;}
           },()=>reply({cancelled:true}));
         }
         if(message.type==='error') el('call-status').textContent=message.error?.message || 'Voice provider error.';
       };
       peer.onconnectionstatechange=()=>{
-        if(!peer) return;
+        if(signal.aborted) return;
         if(peer.connectionState==='connected') el('call-status').textContent='Connected — speak naturally. Dave’s voice is AI-generated. This call ends after 10 minutes.';
         if(['failed','closed','disconnected'].includes(peer.connectionState)) stopVoice();
       };
-      const offer=await peer.createOffer(); await peer.setLocalDescription(offer);
-      const result=await api('/voice/session','POST',{sdp:offer.sdp,include_saved_memory:el('question').elements.memory.checked});
-      if(!peer) return;
+      const offer=await peer.createOffer();
+      if(signal.aborted) return;
+      await peer.setLocalDescription(offer);
+      if(signal.aborted) return;
+      const result=await api('/voice/session','POST',{sdp:offer.sdp,include_saved_memory:el('question').elements.memory.checked},signal);
+      if(signal.aborted) return;
       await peer.setRemoteDescription({type:'answer',sdp:result.sdp});
+      if(signal.aborted) return;
       el('voice-call').textContent='End voice call';
       el('voice-call').setAttribute('aria-pressed','true');
       timeout=setTimeout(stopVoice,10*60*1000);
-    } catch(error) {stopVoice();throw error;} finally {el('voice-call').disabled=false;}
+    } catch(error) {if(signal.aborted) return; stopVoice();throw error;}
   });
   el('enable-alarms').onclick=run(async()=>{
     if(!audioContext) audioContext=new AudioContext();
