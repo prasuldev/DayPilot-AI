@@ -1,3 +1,17 @@
+# DayPilot AI
+
+DayPilot AI includes the original desktop planner and Dave, the personal assistant on dave.ai.
+
+| Component | Start here |
+| --- | --- |
+| Desktop planner, local dashboard and CLI | Original instructions below |
+| Dave workspace, private accounts, tasks, voice and integrations | [Assistant setup](assistant/README.md) |
+| dave.ai public website | [Website setup](website/README.md) |
+
+The desktop planner uses local storage. The web workspace uses separate per-account records. Desktop data is never uploaded automatically.
+
+For Render, connect the assistant service to this repository with root directory `assistant` and the static site with root directory `website`. Use the branch containing this migration. The included Blueprint is for the temporary assistant preview only. Redeploying the temporary preview resets its test data.
+
 # Personal AI Productivity Agent
 
 A local-first Python application that stores goals and tasks, builds a deterministic daily plan, tracks completion, and sends macOS desktop notifications. This first version deliberately keeps scheduling rules separate from interfaces so a FastAPI service and LLM planning adapter can be added later.

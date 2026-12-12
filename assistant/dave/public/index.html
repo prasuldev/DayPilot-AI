@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>dave.ai | Dave personal assistant</title>
+  <link rel="stylesheet" href="/assets/workspace.css">
+  <script type="module" src="/assets/workspace.js"></script>
+</head>
+<body>
+<main>
+  <p id="notice" role="status" class="notice"></p>
+  <div id="auth-shell" class="auth-shell" hidden>
+    <div class="auth-art"><span class="orb" aria-hidden="true"></span><strong>dave<span>.ai</span></strong><p>DayPilot AI · Your conversations and plans, together.</p></div>
+    <form id="auth" class="auth-card">
+      <h1>Sign in to Dave</h1>
+      <label>Email <input name="email" type="email" autocomplete="username" required></label>
+      <label>Password (12+ characters) <input name="password" type="password" autocomplete="current-password" minlength="12" maxlength="128" required></label>
+      <label id="invite-label" hidden>Preview invite code <input name="invite_code" type="password" maxlength="128" autocomplete="off"></label>
+      <div class="actions"><button>Sign in</button><button name="register" class="subtle">Create account</button></div>
+    </form>
+  </div>
+
+  <div id="workspace" class="workspace" hidden>
+    <aside id="chat-sidebar" class="sidebar" aria-label="Conversations">
+      <a class="wordmark" href="/">dave<span>.ai</span></a>
+      <button id="new-chat" class="new-chat" type="button"><span aria-hidden="true">＋</span> New chat</button>
+      <h2>DayPilot AI</h2><nav id="tools-nav" aria-label="DayPilot tools"><button type="button" data-panel="task"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6l2 2 4-5 M13 6h8 M4 16l2 2 4-5 M13 16h8"/></svg>Tasks</button>
+<button type="button" data-panel="plan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4 M8 15h4"/></svg>Daily plan</button>
+<button type="button" data-panel="reminder"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17h16l-2-4V9a6 6 0 0 0-12 0v4z M10 20q2 3 4 0"/></svg>Reminders</button>
+<button type="button" data-panel="memory"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg>Saved memory</button>
+<button type="button" data-panel="connections"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 15l6-6 M12 6l2-2a4 4 0 0 1 6 6l-3 3 M7 11l-3 3a4 4 0 0 0 6 6l2-2"/></svg>Connections</button>
+<button type="button" data-panel="admin" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V9 M11 20V4 M18 20v-7"/></svg>Admin</button>
+</nav><label class="search-label">Search conversations <input id="chat-search" type="search" placeholder="Search conversations"></label>
+      <h2>Conversations</h2>
+      <ul id="chat-list" class="chat-list"></ul>
+      <div class="sidebar-bottom">
+        <p id="account"></p>
+        <label>Theme <select id="theme"><option>System</option><option>Light</option><option>Dark</option></select></label>
+        <button id="logout" type="button" class="subtle">Sign out</button>
+      </div>
+    </aside>
+
+    <div class="chat-main">
+      <header class="chat-header">
+        <button id="toggle-sidebar" type="button" class="subtle mobile-nav" aria-controls="chat-sidebar" aria-expanded="false">Menu</button>
+        <p id="chat-title">New chat</p>
+        <div class="header-actions">
+          <details id="chat-menu" hidden>
+            <summary>Manage chat</summary>
+            <div class="menu">
+              <button id="rename-chat" type="button" class="subtle">Rename chat</button>
+              <button id="delete-chat" type="button" class="subtle">Delete chat</button>
+            </div>
+          </details>
+          <button id="open-tools" type="button" class="subtle" hidden>Back to chat</button>
+        </div>
+      </header>
+      <p id="temporary-preview" class="preview-note" hidden>Temporary preview. Use test data only. Data resets when the service restarts.</p>
+
+      <section class="chat-scroll" id="chat-scroll" aria-label="Chat">
+        <div id="empty-chat" class="empty-chat">
+          <span class="orb" aria-hidden="true"></span>
+          <h1>How can I help today?</h1>
+          <p>Ask Dave a question or work through a plan.</p>
+          <div class="suggestions">
+            <button type="button" data-prompt="Help me plan a focused workday. Ask me what I need to get done.">Plan my day</button>
+            <button type="button" data-prompt="Help me break a project into clear, manageable steps.">Break down a project</button>
+            <button type="button" data-prompt="Help me think through a decision. Ask for the options and what matters to me.">Think through a decision</button>
+          </div>
+        </div>
+        <div class="history-wrap"><button id="older-messages" class="subtle" type="button" hidden>Earlier messages</button></div>
+        <ol id="chat-messages" class="messages" aria-label="Messages" aria-live="polite"></ol>
+      </section>
+
+      <div hidden id="tools-dialog" aria-labelledby="tools-heading">
+      <div class="dialog-heading"><h2 id="tools-heading">Workspace</h2></div>
+      <div class="grid">
+      <section>
+        <h2>Tasks</h2>
+        <form id="task">
+          <label>Task <input name="title" maxlength="200" required></label>
+          <label>Minutes <input name="minutes" type="number" min="1" max="1440" value="30" required></label>
+          <label>Priority <select name="priority"><option value="high">High</option><option value="medium" selected>Medium</option><option value="low">Low</option></select></label>
+          <button>Add task</button>
+        </form>
+        <ul id="tasks"></ul>
+      </section>
+      <section>
+        <h2>Daily plan</h2>
+        <form id="plan">
+          <label>Available from <input name="start" type="datetime-local" required></label>
+          <label>Available until <input name="end" type="datetime-local" required></label>
+          <label>Break in minutes <input name="break" type="number" min="0" max="120" value="0" required></label>
+          <button>Build plan</button>
+        </form>
+        <ol id="slots"></ol>
+        <p id="unscheduled"></p>
+      </section>
+      <section>
+        <h2>Saved memory</h2>
+        <form id="memory">
+          <label>What should Dave remember? <textarea name="text" maxlength="2000" required></textarea></label>
+          <button>Save memory</button>
+        </form>
+        <ul id="memories"></ul>
+      </section>
+      <section>
+        <h2>Reminders</h2>
+        <form id="reminder">
+          <label>Reminder <input name="title" maxlength="200" required></label>
+          <label>Due <input name="due_at" type="datetime-local" required></label>
+          <button>Add reminder</button>
+        </form>
+        <p id="due" aria-live="polite"></p>
+        <ul id="reminders"></ul>
+      </section>
+      </div>
+      <section class="connections" id="connections">
+        <h2>Connections & notifications</h2>
+        <p id="connection-status" role="status"></p>
+        <p>Verify your email to use external connections. Voice audio goes to the AI provider when you start a call.</p>
+        <button id="email-code" type="button">Email me a verification code</button>
+        <form id="email-verify"><label>Email code <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label><button>Verify email</button></form>
+        <form id="phone-start"><label>Mobile number with country code <input name="phone" type="tel" placeholder="+971…" required></label><button>Send SMS code</button></form>
+        <form id="phone-verify"><label>SMS code <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label><button>Verify mobile</button></form>
+        <form id="preferences">
+          <label>Reminder delivery <select name="reminder_channel"><option value="browser">In this browser</option><option value="email">Email</option><option value="sms">SMS</option></select></label>
+          <label><input name="email_marketing" type="checkbox"> I want dave.ai news and campaigns by email</label>
+          <label><input name="sms_marketing" type="checkbox"> I want dave.ai news and campaigns by SMS</label>
+          <button>Save notification preferences</button>
+        </form>
+        <p>Browser alarms require this page to stay open. Email/SMS reminders require configured delivery and a running scheduler.</p>
+        <button id="enable-alarms" type="button">Enable browser alarm sound</button>
+        <button id="connect-google" type="button">Connect Gmail & Google Calendar</button>
+        <button id="disconnect-google" type="button">Disconnect Google</button>
+        <button id="refresh-google" type="button">Load inbox & calendar</button>
+        <h3>Inbox</h3><ul id="inbox"></ul>
+        <form id="send-mail"><h3>Send email</h3><label>Recipient <input name="to" type="email" required></label><label>Subject <input name="subject" maxlength="200" required></label><label>Message <textarea name="body" maxlength="10000" required></textarea></label><button>Review email</button></form>
+        <h3>Upcoming calendar events</h3><ul id="calendar-events"></ul>
+        <form id="calendar-create"><label>Event <input name="title" maxlength="200" required></label><label>Start <input name="start" type="datetime-local" required></label><label>End <input name="end" type="datetime-local" required></label><button>Create calendar event</button></form>
+      </section>
+      <section id="admin" hidden><h2>Admin analytics</h2><dl id="counts"></dl>
+        <h3>Email & SMS campaigns</h3><p>Only verified, opted-in users are eligible. Review a draft before queueing delivery.</p>
+        <form id="campaign"><label>Channel <select name="channel"><option value="email">Email</option><option value="sms">SMS</option></select></label><label>Subject <input name="subject" maxlength="200" required></label><label>Campaign message <textarea name="body" maxlength="4000" required></textarea></label><button>Save campaign draft</button></form>
+        <button id="load-campaigns" type="button">Refresh campaigns & delivery status</button><ul id="campaign-list"></ul><ul id="delivery-list"></ul>
+      </section>
+    </div>
+      <footer class="chat-footer">
+        <form id="question" class="composer">
+          <label class="sr-only" for="prompt">Message Dave</label>
+          <textarea id="prompt" name="message" placeholder="Message Dave…" maxlength="4000" required rows="2"></textarea>
+          <div class="composer-actions">
+            <label class="chip"><input name="search" type="checkbox"> Search web</label>
+            <label class="chip"><input name="memory" type="checkbox"> Memory</label>
+            <span class="spacer"></span>
+            <button id="voice-call" type="button" aria-pressed="false">Talk to Dave</button>
+            <button id="dictate" type="button" class="subtle" hidden>Dictate</button>
+            <button id="send-message" type="submit" aria-label="Send message">↑</button>
+          </div>
+        </form>
+        <p id="chat-status" role="status"></p>
+        <p id="call-status" role="status"></p><audio id="voice-audio" autoplay></audio>
+        <small id="voice-note" hidden>Dictation uses your browser’s speech recognition service.</small>
+      </footer>
+    </div>
+
+
+
+
+    <dialog id="rename-dialog" aria-labelledby="rename-heading">
+      <form id="rename-form" class="dialog-form">
+        <h2 id="rename-heading">Rename chat</h2>
+        <label>Chat name <input name="title" maxlength="120" required></label>
+        <div class="actions"><button type="button" class="subtle" data-close="rename-dialog">Cancel</button><button>Save name</button></div>
+      </form>
+    </dialog>
+    <dialog id="delete-dialog" aria-labelledby="delete-heading">
+      <form id="delete-form" class="dialog-form">
+        <h2 id="delete-heading">Delete this chat?</h2><p>Its messages will be permanently deleted.</p>
+        <div class="actions"><button type="button" class="subtle" data-close="delete-dialog" autofocus>Cancel</button><button class="danger">Delete chat</button></div>
+      </form>
+    </dialog>
+  </div>
+    <dialog id="action-review"><h2 id="action-heading">Review action</h2><pre id="action-content"></pre><div class="actions"><button id="action-cancel" type="button">Cancel</button><button id="action-confirm" type="button">Confirm and send</button></div></dialog>
+<dialog id="unsubscribe-dialog" aria-labelledby="unsubscribe-heading"><h2 id="unsubscribe-heading">Unsubscribe from campaigns?</h2><p>Stop all dave.ai marketing emails and SMS for this account.</p><button id="unsubscribe-confirm" type="button">Unsubscribe</button><form method="dialog"><button>Cancel</button></form></dialog>
+</main>
+</body>
+</html>

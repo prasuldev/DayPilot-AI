@@ -1,0 +1,236 @@
+import { setupChat } from "./chat.js";
+import { setupConnections } from "./connections.js";
+
+const byId = (id) => document.getElementById(id);
+const notice = byId("notice");
+let workspaceVersion = 0;
+const chat = setupChat(api, run);
+const connections = setupConnections(api, run, submit);
+
+async function api(path, method = "GET", data) {
+  const response = await fetch(path, {
+    method,
+    headers: data ? { "Content-Type": "application/json" } : undefined,
+    body: data ? JSON.stringify(data) : undefined,
+  });
+  const result = response.status === 204 ? null : await response.json().catch(() => null);
+  if (!response.ok) {
+    const error = new Error(typeof result?.detail === "string" ? result.detail : "Dave could not complete that request.");
+    error.status = response.status;
+    throw error;
+  }
+  return result;
+}
+
+function run(action) {
+  return async (...args) => {
+    notice.textContent = "";
+    try {
+      await action(...args);
+    } catch (error) {
+      notice.textContent = error.message;
+    }
+  };
+}
+
+function submit(id, handler) {
+  byId(id).addEventListener("submit", (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const button = event.submitter;
+    if (button) button.disabled = true;
+    void run(async () => {
+      try {
+        await handler(data, button);
+      } finally {
+        if (button) button.disabled = false;
+      }
+    })();
+  });
+}
+
+function items(id, records, describe, action) {
+  byId(id).replaceChildren(...records.map((record) => {
+    const item = document.createElement("li");
+    item.textContent = describe(record);
+    if (action) {
+      const button = document.createElement("button");
+      button.textContent = action.label(record);
+      button.addEventListener("click", run(async () => {
+        await action.execute(record);
+        await load();
+      }));
+      item.append(button);
+    }
+    return item;
+  }));
+}
+
+function localTime(value) {
+  return new Date(value).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+}
+
+async function load() {
+  let data;
+  try {
+    data = await api("/workspace");
+  } catch (error) {
+    if (error.status !== 401) throw error;
+    byId("workspace").hidden = true;
+    byId("auth-shell").hidden = false;
+    workspaceVersion += 1;
+    chat.reset();
+    connections.stop();
+    for (const id of ["account", "tasks", "memories", "reminders", "slots", "due", "unscheduled", "counts"]) {
+      byId(id).replaceChildren();
+    }
+    byId("admin").hidden = true;
+    document.querySelector('[data-panel="admin"]').hidden = true;
+    return;
+  }
+
+  const entering = byId("workspace").hidden;
+  byId("auth-shell").hidden = true;
+  byId("workspace").hidden = false;
+  byId("account").textContent = data.email;
+  items("tasks", data.tasks, (task) => `${task.title} · ${task.minutes} min · ${task.priority} · ${task.status}`, {
+    label: (task) => task.status === "pending" ? "Complete" : "Reopen",
+    execute: (task) => api(`/tasks/${task.id}`, "PATCH", { status: task.status === "pending" ? "completed" : "pending" }),
+  });
+  items("memories", data.memories, (memory) => memory.text, {
+    label: () => "Forget",
+    execute: (memory) => api(`/memories/${memory.id}`, "DELETE"),
+  });
+  items("reminders", data.reminders.filter((record) => !record.acknowledged), (record) => `${record.title} · ${localTime(record.due_at)}`, {
+    label: () => "Acknowledge",
+    execute: (record) => api(`/reminders/${record.id}/acknowledge`, "POST"),
+  });
+  const plan = data.plans[0];
+  items("slots", plan?.slots ?? [], (slot) => `${localTime(slot.start)} · ${slot.title}`);
+  byId("unscheduled").textContent = plan ? `${plan.unscheduled_task_ids.length} task(s) did not fit.` : "";
+  await Promise.all([showDue(), loadAdmin(), connections.load(), entering ? chat.refreshSidebar() : undefined]);
+}
+
+document.addEventListener("refresh-tools", run(load));
+async function showDue() {
+  if (byId("workspace").hidden) return;
+  const due = await api("/reminders/due");
+  connections.alarm(due);
+  byId("due").textContent = due.length ? `Due now: ${due.map((item) => item.title).join(", ")}` : "";
+}
+
+async function loadAdmin() {
+  byId("admin").hidden = true;
+    document.querySelector('[data-panel="admin"]').hidden = true;
+  try {
+    const counts = await api("/admin/analytics");
+    const elements = Object.entries(counts).flatMap(([label, value]) => {
+      const term = document.createElement("dt");
+      const count = document.createElement("dd");
+      term.textContent = label;
+      count.textContent = value;
+      return [term, count];
+    });
+    byId("counts").replaceChildren(...elements);
+    byId("admin").hidden = false;
+    document.querySelector('[data-panel="admin"]').hidden = false;
+  } catch (error) {
+    if (error.status !== 403) throw error;
+  }
+}
+
+submit("auth", async (data, button) => {
+  const action = button?.name === "register" ? "register" : "login";
+  try {
+    await api(`/auth/${action}`, "POST", Object.fromEntries(data));
+  } finally {
+    byId("auth").elements.password.value = "";
+    byId("auth").elements.invite_code.value = "";
+  }
+  await load();
+});
+
+byId("logout").addEventListener("click", run(async () => {
+  connections.stop();
+  await api("/auth/logout", "POST");
+  for (const form of document.forms) form.reset();
+  if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+  await load();
+}));
+
+submit("task", async (data) => {
+  await api("/tasks", "POST", { ...Object.fromEntries(data), minutes: Number(data.get("minutes")) });
+  byId("task").reset();
+  await load();
+});
+
+submit("plan", async (data) => {
+  await api("/plans", "POST", {
+    windows: [{ start: new Date(data.get("start")).toISOString(), end: new Date(data.get("end")).toISOString() }],
+    break_minutes: Number(data.get("break")),
+  });
+  await load();
+});
+
+submit("memory", async (data) => {
+  await api("/memories", "POST", Object.fromEntries(data));
+  byId("memory").reset();
+  await load();
+});
+
+submit("reminder", async (data) => {
+  await api("/reminders", "POST", {
+    title: data.get("title"), due_at: new Date(data.get("due_at")).toISOString(),
+  });
+  byId("reminder").reset();
+  await load();
+});
+
+const recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (recognition) {
+  const dictation = new recognition();
+  const dictate = byId("dictate");
+  dictate.hidden = false;
+  byId("voice-note").hidden = false;
+  let dictationVersion;
+  dictate.addEventListener("click", run(() => {
+    dictationVersion = workspaceVersion;
+    dictation.start();
+    dictate.disabled = true;
+  }));
+  dictation.onresult = (event) => {
+    if (dictationVersion === workspaceVersion && !byId("workspace").hidden) {
+      byId("question").elements.message.value = event.results[0][0].transcript;
+    }
+  };
+  dictation.onerror = () => { notice.textContent = "Dictation could not start or capture speech."; };
+  dictation.onend = () => { dictate.disabled = false; };
+}
+
+const theme = byId("theme");
+function applyTheme(value) {
+  theme.value = value;
+  if (value === "System") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = value.toLowerCase();
+}
+
+try {
+  const savedTheme = localStorage.getItem("dave-workspace-theme");
+  if (["System", "Light", "Dark"].includes(savedTheme)) applyTheme(savedTheme);
+} catch {
+  applyTheme("System");
+}
+
+theme.addEventListener("change", () => {
+  applyTheme(theme.value);
+  try { localStorage.setItem("dave-workspace-theme", theme.value); } catch {}
+});
+
+void run(async () => {
+  const config = await api("/preview/config");
+  byId("invite-label").hidden = !config.invite_required;
+  byId("temporary-preview").hidden = !config.temporary_storage;
+  await load();
+})();
+window.setInterval(() => { if (!document.hidden || connections.armed()) void showDue().catch(() => {}); }, 15000);

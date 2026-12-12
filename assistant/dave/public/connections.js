@@ -1,0 +1,161 @@
+export function setupConnections(api, run, submit) {
+  const el = (id) => document.getElementById(id);
+  let peer, stream, timeout, audioContext;
+  const alarmed = new Set();
+  let pendingAction, pendingCancel;
+  function review(title, text, action, cancel) {
+    if (pendingAction) { if(cancel) cancel(); return; }
+    pendingCancel = cancel;
+    el('action-heading').textContent = title;
+    el('action-content').textContent = text;
+    pendingAction = action;
+    el('action-review').showModal();
+  }
+  el('action-cancel').onclick = () => { pendingCancel?.(); pendingAction = null; pendingCancel = null; el('action-review').close(); };
+  el('action-review').addEventListener('cancel', () => { pendingCancel?.(); pendingAction = null; pendingCancel = null; });
+  el('action-confirm').onclick = run(async () => {
+    const action = pendingAction;
+    pendingAction = null; pendingCancel = null;
+    el('action-review').close();
+    if (action) await action();
+  });
+  async function load() {
+    const s = await api('/integrations/status');
+    el('connection-status').textContent = `Email ${s.email_verified ? 'verified' : 'not verified'} · Mobile ${s.phone_verified ? 'verified' : 'not verified'} · Google ${s.google_connected ? 'connected' : 'not connected'}. Available: ${Object.entries(s.available).filter(([,v]) => v).map(([k]) => k).join(', ') || 'No external providers connected yet'}.`;
+    const form = el('preferences');
+    form.elements.reminder_channel.value = s.reminder_channel;
+    form.elements.email_marketing.checked = s.email_marketing;
+    form.elements.sms_marketing.checked = s.sms_marketing;
+  }
+  el('email-code').onclick = run(async () => { await api('/verify/email/start', 'POST'); el('notice').textContent = 'Verification code sent. Check your email.'; });
+  submit('email-verify', async (data) => { await api('/verify/email/check','POST',Object.fromEntries(data)); el('email-verify').reset(); await load(); });
+  submit('phone-start', async (data) => { await api('/verify/phone/start','POST',Object.fromEntries(data)); el('notice').textContent = 'SMS verification code sent.'; });
+  submit('phone-verify', async (data) => { await api('/verify/phone/check','POST',Object.fromEntries(data)); el('phone-verify').reset(); await load(); });
+  submit('preferences', async (data) => { await api('/preferences','PUT',{reminder_channel:data.get('reminder_channel'),email_marketing:data.has('email_marketing'),sms_marketing:data.has('sms_marketing')}); el('notice').textContent = 'Notification preferences saved.'; });
+  el('connect-google').onclick = run(async () => { const result = await api('/integrations/google/connect','POST'); window.location.assign(result.url); });
+  el('disconnect-google').onclick = run(async () => { await api('/integrations/google','DELETE'); el('inbox').replaceChildren(); el('calendar-events').replaceChildren(); await load(); });
+  function list(id, values, describe) {
+    el(id).replaceChildren(...values.map(value => { const li = document.createElement('li'); li.textContent = describe(value); return li; }));
+  }
+  async function refreshGoogle() {
+    const [mail, events] = await Promise.all([api('/integrations/gmail'),api('/integrations/calendar')]);
+    list('inbox', mail, m => `${m.from} — ${m.subject}: ${m.snippet}`);
+    list('calendar-events', events, e => `${e.title} · ${e.start.dateTime || e.start.date}`);
+  }
+  el('refresh-google').onclick = run(refreshGoogle);
+  submit('send-mail', async data => {
+    const body = Object.fromEntries(data);
+    review('Send this email?', `To: ${body.to}\nSubject: ${body.subject}\n\n${body.body}`, async () => {
+      await api('/integrations/gmail/send','POST',body);
+      el('send-mail').reset(); el('notice').textContent = 'Email sent by Gmail.';
+    });
+  });
+  submit('calendar-create', async data => {
+    await api('/integrations/calendar','POST',{title:data.get('title'),start:new Date(data.get('start')).toISOString(),end:new Date(data.get('end')).toISOString()});
+    el('calendar-create').reset(); await refreshGoogle();
+  });
+  async function campaigns() {
+    const [records, deliveries] = await Promise.all([api('/admin/campaigns'),api('/admin/deliveries')]);
+    el('campaign-list').replaceChildren(...records.map(c => {
+      const li=document.createElement('li'); li.textContent=`${c.subject} · ${c.channel} · ${c.status} `;
+      if(c.status==='draft') {
+        const button=document.createElement('button'); button.textContent='Review & send';
+        button.onclick=run(async () => {
+          const p=await api(`/admin/campaigns/${c.id}/preview`);
+          review('Queue this campaign?',`${p.eligible_recipients} opted-in recipients via ${p.channel}\n${p.subject}\n\n${p.body}`,async()=>{
+            await api(`/admin/campaigns/${c.id}/send`,'POST'); await campaigns();
+          });
+        }); li.append(button);
+      } return li;
+    }));
+    list('delivery-list',deliveries,d=>`${d.key} · ${d.channel} · ${d.status}`);
+  }
+  el('load-campaigns').onclick=run(campaigns);
+  submit('campaign',async data=>{await api('/admin/campaigns','POST',Object.fromEntries(data));el('campaign').reset();await campaigns();});
+  function stopVoice() {
+    clearTimeout(timeout);
+    stream?.getTracks().forEach(track => track.stop()); stream=null;
+    if(peer) { peer.onconnectionstatechange=null; peer.close(); peer=null; }
+    el('voice-audio').srcObject=null;
+    el('voice-call').setAttribute('aria-pressed','false');
+    el('voice-call').textContent='Talk to Dave';
+    el('call-status').textContent='';
+  }
+  el('voice-call').onclick=run(async()=>{
+    if(peer) { stopVoice(); return; }
+    const status=await api('/integrations/status');
+    if(!status.available.voice) throw new Error('Voice calls are unavailable until the AI provider is connected.');
+    if(!status.email_verified) throw new Error('Verify your email in Connections to start a voice call.');
+    if(peer || el('voice-call').disabled || el('workspace').hidden) return;
+    el('voice-call').disabled=true;
+    el('call-status').textContent='Connecting voice…';
+    try {
+      if(!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) throw new Error('Voice needs a supported browser on HTTPS.');
+      stream=await navigator.mediaDevices.getUserMedia({audio:true});
+      peer=new RTCPeerConnection();
+      peer.ontrack=event=>{el('voice-audio').srcObject=event.streams[0];};
+      stream.getTracks().forEach(track=>peer.addTrack(track,stream));
+      const channel=peer.createDataChannel('oai-events');
+      channel.onmessage=event=>{
+        const message=JSON.parse(event.data);
+        if(message.type==='response.function_call_arguments.done') {
+          const paths={create_task:'/tasks',create_reminder:'/reminders',save_memory:'/memories',create_calendar_event:'/integrations/calendar'};
+          const reply=output=>{if(channel.readyState==='open'){channel.send(JSON.stringify({type:'conversation.item.create',item:{type:'function_call_output',call_id:message.call_id,output:JSON.stringify(output)}}));channel.send(JSON.stringify({type:'response.create'}));}};
+          if(!Object.hasOwn(paths,message.name)) { reply({error:'Unsupported action'}); return; }
+          let args;
+          try {args=JSON.parse(message.arguments);} catch {reply({error:'Invalid action arguments'});return;}
+          review('Approve Dave’s action?', `${message.name.replaceAll('_',' ')}\n\n${JSON.stringify(args,null,2)}`,async()=>{
+            try {const result=await api(paths[message.name],'POST',args);reply({success:true,result});el('notice').textContent='Dave completed the approved action. Reopen your workspace to refresh.';}
+            catch(error) {reply({error:error.message});throw error;}
+          },()=>reply({cancelled:true}));
+        }
+        if(message.type==='error') el('call-status').textContent=message.error?.message || 'Voice provider error.';
+      };
+      peer.onconnectionstatechange=()=>{
+        if(!peer) return;
+        if(peer.connectionState==='connected') el('call-status').textContent='Connected — speak naturally. Dave’s voice is AI-generated. This call ends after 10 minutes.';
+        if(['failed','closed','disconnected'].includes(peer.connectionState)) stopVoice();
+      };
+      const offer=await peer.createOffer(); await peer.setLocalDescription(offer);
+      const result=await api('/voice/session','POST',{sdp:offer.sdp,include_saved_memory:el('question').elements.memory.checked});
+      if(!peer) return;
+      await peer.setRemoteDescription({type:'answer',sdp:result.sdp});
+      el('voice-call').textContent='End voice call';
+      el('voice-call').setAttribute('aria-pressed','true');
+      timeout=setTimeout(stopVoice,10*60*1000);
+    } catch(error) {stopVoice();throw error;} finally {el('voice-call').disabled=false;}
+  });
+  el('enable-alarms').onclick=run(async()=>{
+    if(!audioContext) audioContext=new AudioContext();
+    await audioContext.resume(); el('notice').textContent='Alarm sound enabled while this page remains open.';
+  });
+  function alarm(due) {
+    if(!audioContext || audioContext.state!=='running') return;
+    for(const item of due) {
+      if(alarmed.has(item.id)) continue;
+      alarmed.add(item.id);
+      const oscillator=audioContext.createOscillator(), gain=audioContext.createGain();
+      oscillator.connect(gain);gain.connect(audioContext.destination);gain.gain.value=.12;
+      oscillator.frequency.value=660;oscillator.start();oscillator.stop(audioContext.currentTime+.7);
+      el('notice').textContent=`Reminder: ${item.title}`;
+    }
+  }
+  function stop() {
+    stopVoice(); alarmed.clear(); pendingAction=null; pendingCancel=null;
+    el('action-review').close();
+    for(const id of ['inbox','calendar-events','campaign-list','delivery-list','connection-status']) el(id).replaceChildren();
+    if(audioContext) {void audioContext.close();audioContext=null;}
+  }
+  window.addEventListener('pagehide',stopVoice);
+  const token=new URLSearchParams(location.search).get('unsubscribe');
+  if(token) {
+    el('unsubscribe-dialog').showModal();
+    el('unsubscribe-confirm').onclick=run(async()=>{
+      await api('/unsubscribe','POST',{token});
+      history.replaceState(null,'','/');
+      el('unsubscribe-dialog').close();
+      el('notice').textContent='You have been unsubscribed.';
+    });
+  }
+  return {load,stop,alarm,armed:()=>audioContext?.state==="running"};
+}

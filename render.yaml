@@ -1,0 +1,16 @@
+services:
+  - type: web
+    runtime: python
+    name: dave-assistant-preview
+    plan: free
+    region: virginia
+    branch: main
+    rootDir: assistant
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn dave.app:create_app --factory --host 0.0.0.0 --port "$PORT"
+    healthCheckPath: /health
+    envVars:
+      - key: DAVE_TEMPORARY_PREVIEW
+        value: "1"
+      - key: DAVE_PREVIEW_INVITE
+        generateValue: true

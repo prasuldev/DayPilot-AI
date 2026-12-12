@@ -1,0 +1,447 @@
+"""Private Dave workspace API. Run with uvicorn dave.app:create_app --factory."""
+
+import hashlib
+import json
+import os
+import secrets
+import time
+from collections import deque
+from threading import Lock
+from collections.abc import Iterator
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
+
+from argon2 import PasswordHasher
+from argon2.exceptions import VerifyMismatchError
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import AwareDatetime, BaseModel, EmailStr, Field, StringConstraints
+from sqlalchemy import create_engine, func, select, delete
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from .db import Base, ChatTurn, Conversation, LoginSession, Memory, Plan, Reminder, Task, User
+from .intelligence import IntelligenceUnavailable, ask_openai
+from .scheduling import allocate
+from .integrations import install, limit
+
+COOKIE = "dave-session"
+SESSION_SECONDS = 60 * 60 * 24 * 7
+PASSWORDS = PasswordHasher()
+DUMMY_PASSWORD = PASSWORDS.hash(secrets.token_hex(32))
+Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+
+
+class Credentials(BaseModel):
+    email: EmailStr
+    password: Annotated[str, StringConstraints(min_length=12, max_length=128)]
+
+
+class Registration(Credentials):
+    invite_code: Annotated[str, StringConstraints(max_length=128)] = ""
+
+
+class TaskInput(BaseModel):
+    title: Title
+    minutes: int = Field(ge=1, le=1440)
+    priority: Literal["high", "medium", "low"] = "medium"
+    deadline: AwareDatetime | None = None
+
+
+class StatusInput(BaseModel):
+    status: Literal["pending", "completed", "skipped"]
+
+
+class Window(BaseModel):
+    start: AwareDatetime
+    end: AwareDatetime
+
+
+class PlanInput(BaseModel):
+    windows: list[Window] = Field(min_length=1, max_length=12)
+    break_minutes: int = Field(default=0, ge=0, le=120)
+
+
+class MemoryInput(BaseModel):
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+
+
+class QuestionInput(BaseModel):
+    message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+    search_web: bool = False
+    include_saved_memory: bool = False
+
+
+class ConversationTitle(BaseModel):
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+
+
+class ReminderInput(BaseModel):
+    title: Title
+    due_at: AwareDatetime
+
+
+def utc(value: datetime) -> str:
+    return value.astimezone(timezone.utc).isoformat(timespec="microseconds")
+
+
+def token_digest(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def serialize(record, *fields):
+    return {key: getattr(record, key) for key in ("id", *fields)}
+
+
+def create_app(database_url=None, *, origin=None):
+    temporary_storage = os.environ.get("DAVE_TEMPORARY_PREVIEW") == "1"
+    temporary_directory = TemporaryDirectory(prefix="dave-preview-") if temporary_storage else None
+    database_url = database_url or (
+        f"sqlite:///{temporary_directory.name}/workspace.db" if temporary_directory
+        else os.environ["DAVE_DATABASE_URL"]
+    )
+    if database_url.startswith(("postgresql://", "postgres://")):
+        database_url = "postgresql+psycopg://" + database_url.split("://", 1)[1]
+    origin = (origin or os.environ.get("DAVE_ORIGIN") or os.environ["RENDER_EXTERNAL_URL"]).rstrip("/")
+    parsed_origin = urlsplit(origin)
+    secure = parsed_origin.scheme == "https"
+    local = parsed_origin.scheme == "http" and parsed_origin.hostname in {"localhost", "127.0.0.1"}
+    if not (secure or local) or not parsed_origin.hostname or any((
+        parsed_origin.path, parsed_origin.query, parsed_origin.fragment, parsed_origin.username,
+    )):
+        raise ValueError("Dave requires an HTTPS origin outside local development.")
+    if secure and not temporary_storage and not database_url.startswith("postgresql+psycopg://"):
+        raise ValueError("Deployed workspaces require PostgreSQL.")
+    invite_code = os.environ.get("DAVE_PREVIEW_INVITE", "")
+    if secure and len(invite_code) < 24:
+        raise ValueError("Hosted previews require a generated registration invite code.")
+    engine = create_engine(database_url, pool_pre_ping=True)
+    recent_auth_attempts = deque()
+    limiter_lock = Lock()
+
+    def limit_auth_attempts():
+        now = time.monotonic()
+        with limiter_lock:
+            while recent_auth_attempts and recent_auth_attempts[0] <= now - 60:
+                recent_auth_attempts.popleft()
+            if len(recent_auth_attempts) >= 20:
+                raise HTTPException(429, "Too many authentication attempts. Try again shortly.")
+            recent_auth_attempts.append(now)
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        Base.metadata.create_all(engine)
+        try:
+            yield
+        finally:
+            engine.dispose()
+            if temporary_directory:
+                temporary_directory.cleanup()
+
+    app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+    assets = Path(__file__).with_name("public")
+    app.mount("/assets", StaticFiles(directory=assets), name="assets")
+
+    @app.get("/")
+    def index():
+        return FileResponse(assets / "index.html")
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_input(_request, _error):
+        return JSONResponse(status_code=422, content={"detail": "Check your input and try again."})
+
+    @app.middleware("http")
+    async def protect(request: Request, call_next):
+        if (request.method not in {"GET", "HEAD", "OPTIONS"}
+                and request.url.path != "/internal/notifications/run"
+                and request.headers.get("origin") != origin):
+            return Response(status_code=403)
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        )
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
+
+    def database() -> Iterator[Session]:
+        with Session(engine) as db:
+            yield db
+
+    def current_user(request: Request, db: Session = Depends(database)) -> User:
+        token = request.cookies.get(COOKIE)
+        user = db.scalar(
+            select(User)
+            .join(LoginSession, LoginSession.user_id == User.id)
+            .where(LoginSession.token_hash == token_digest(token), LoginSession.expires > int(time.time()))
+        ) if token and len(token) <= 64 else None
+        if user is None:
+            raise HTTPException(401, "Sign in to access your workspace.")
+        return user
+
+    def owned(model, record_id: int, user: User, db: Session):
+        record = db.scalar(select(model).where(model.id == record_id, model.user_id == user.id))
+        if record is None:
+            raise HTTPException(404, "Item not found.")
+        return record
+
+    def issue_session(user, db, response, previous_token=None):
+        token = secrets.token_urlsafe(32)
+        now = int(time.time())
+        db.execute(delete(LoginSession).where(LoginSession.expires <= now))
+        if previous_token and len(previous_token) <= 64:
+            db.execute(delete(LoginSession).where(LoginSession.token_hash == token_digest(previous_token)))
+        db.add(LoginSession(token_hash=token_digest(token), user_id=user.id, expires=now + SESSION_SECONDS))
+        db.commit()
+        response.set_cookie(COOKIE, token, max_age=SESSION_SECONDS, secure=secure, httponly=True, samesite="strict")
+        return {"email": user.email}
+
+    def model_config():
+        return os.getenv("OPENAI_API_KEY"), os.getenv("DAVE_OPENAI_MODEL")
+
+    def conversation_summary(conversation):
+        return {"id": conversation.id, "title": conversation.title or "New chat", "updated_at": conversation.updated_at}
+
+    def turn_data(turn):
+        return {**serialize(turn, "prompt", "answer", "error"), "sources": json.loads(turn.sources)}
+
+    def recent_memories(db, user, enabled):
+        if not enabled:
+            return []
+        return list(db.scalars(
+            select(Memory.text).where(Memory.user_id == user.id).order_by(Memory.id.desc()).limit(10)
+        ))
+
+    @app.get("/preview/config")
+    def preview_config():
+        return {"invite_required": bool(invite_code), "temporary_storage": temporary_storage}
+
+    @app.get("/health")
+    def health(db: Session = Depends(database)):
+        db.execute(select(1))
+        return {"status": "ok"}
+
+    @app.post("/auth/register", status_code=201)
+    def register(data: Registration, request: Request, response: Response, db: Session = Depends(database)):
+        if invite_code and not secrets.compare_digest(data.invite_code.encode(), invite_code.encode()):
+            raise HTTPException(403, "A valid preview invite code is required.")
+        limit_auth_attempts()
+        user = User(email=data.email.casefold(), password_hash=PASSWORDS.hash(data.password))
+        db.add(user)
+        try:
+            db.flush()
+        except IntegrityError as error:
+            raise HTTPException(409, "Unable to register this address.") from error
+        return issue_session(user, db, response, request.cookies.get(COOKIE))
+
+    @app.post("/auth/login")
+    def login(data: Credentials, request: Request, response: Response, db: Session = Depends(database)):
+        limit_auth_attempts()
+        user = db.scalar(select(User).where(User.email == data.email.casefold()))
+        try:
+            PASSWORDS.verify(user.password_hash if user else DUMMY_PASSWORD, data.password)
+        except VerifyMismatchError as error:
+            raise HTTPException(401, "Invalid email or password.") from error
+        if user is None:
+            raise HTTPException(401, "Invalid email or password.")
+        if PASSWORDS.check_needs_rehash(user.password_hash):
+            user.password_hash = PASSWORDS.hash(data.password)
+        return issue_session(user, db, response, request.cookies.get(COOKIE))
+
+    @app.post("/auth/logout")
+    def logout(request: Request, response: Response, db: Session = Depends(database)):
+        token = request.cookies.get(COOKIE)
+        if token and len(token) <= 64:
+            db.execute(delete(LoginSession).where(LoginSession.token_hash == token_digest(token)))
+            db.commit()
+        response.delete_cookie(COOKIE, secure=secure, httponly=True, samesite="strict")
+        return {"signed_out": True}
+
+    @app.get("/workspace")
+    def workspace(user: User = Depends(current_user), db: Session = Depends(database)):
+        def latest(model):
+            return db.scalars(select(model).where(model.user_id == user.id).order_by(model.id.desc()).limit(100))
+
+        return {
+            "email": user.email,
+            "tasks": [serialize(t, "title", "minutes", "priority", "deadline", "status") for t in latest(Task)],
+            "memories": [serialize(m, "text") for m in latest(Memory)],
+            "reminders": [serialize(r, "title", "due_at", "acknowledged") for r in latest(Reminder)],
+            "plans": [{"id": p.id, "created_at": p.created_at, **json.loads(p.content)} for p in latest(Plan)],
+        }
+
+    @app.post("/tasks", status_code=201)
+    def add_task(data: TaskInput, user: User = Depends(current_user), db: Session = Depends(database)):
+        task = Task(user_id=user.id, title=data.title, minutes=data.minutes, priority=data.priority,
+                    deadline=utc(data.deadline) if data.deadline else None)
+        db.add(task)
+        db.commit()
+        return serialize(task, "title", "minutes", "priority", "deadline", "status")
+
+    @app.patch("/tasks/{task_id}")
+    def set_status(task_id: int, data: StatusInput, user: User = Depends(current_user), db: Session = Depends(database)):
+        task = owned(Task, task_id, user, db)
+        task.status = data.status
+        db.commit()
+        return serialize(task, "status")
+
+    @app.post("/plans", status_code=201)
+    def new_plan(data: PlanInput, user: User = Depends(current_user), db: Session = Depends(database)):
+        tasks = list(db.scalars(select(Task).where(Task.user_id == user.id, Task.status == "pending")))
+        windows = [(w.start.astimezone(timezone.utc), w.end.astimezone(timezone.utc)) for w in data.windows]
+        try:
+            result = allocate(tasks, windows, data.break_minutes)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        plan = Plan(user_id=user.id, content=json.dumps(result), created_at=utc(datetime.now(timezone.utc)))
+        db.add(plan)
+        db.commit()
+        return {"id": plan.id, "created_at": plan.created_at, **result}
+
+    @app.post("/memories", status_code=201)
+    def add_memory(data: MemoryInput, user: User = Depends(current_user), db: Session = Depends(database)):
+        record = Memory(user_id=user.id, text=data.text)
+        db.add(record)
+        db.commit()
+        return serialize(record, "text")
+
+    @app.delete("/memories/{memory_id}", status_code=204)
+    def remove_memory(memory_id: int, user: User = Depends(current_user), db: Session = Depends(database)):
+        db.delete(owned(Memory, memory_id, user, db))
+        db.commit()
+
+    @app.post("/reminders", status_code=201)
+    def add_reminder(data: ReminderInput, user: User = Depends(current_user), db: Session = Depends(database)):
+        record = Reminder(user_id=user.id, title=data.title, due_at=utc(data.due_at))
+        db.add(record)
+        db.commit()
+        return serialize(record, "title", "due_at", "acknowledged")
+
+    @app.get("/reminders/due")
+    def due_reminders(user: User = Depends(current_user), db: Session = Depends(database)):
+        items = db.scalars(select(Reminder).where(
+            Reminder.user_id == user.id, Reminder.acknowledged.is_(False),
+            Reminder.due_at <= utc(datetime.now(timezone.utc)),
+        ).order_by(Reminder.due_at, Reminder.id).limit(100))
+        return [serialize(item, "title", "due_at") for item in items]
+
+    @app.post("/reminders/{reminder_id}/acknowledge")
+    def acknowledge(reminder_id: int, user: User = Depends(current_user), db: Session = Depends(database)):
+        record = owned(Reminder, reminder_id, user, db)
+        record.acknowledged = True
+        db.commit()
+        return serialize(record, "acknowledged")
+
+    @app.post("/intelligence/ask")
+    async def ask(data: QuestionInput, user: User = Depends(current_user), db: Session = Depends(database)):
+        limit(db, user.id, "ai", 60)
+        api_key, model = model_config()
+        if not api_key or not model:
+            raise HTTPException(503, "Dave's AI provider has not been connected.")
+        memory = recent_memories(db, user, data.include_saved_memory)
+        try:
+            return await ask_openai(data.message, memory=memory, search_web=data.search_web,
+                                    api_key=api_key, model=model)
+        except IntelligenceUnavailable as error:
+            raise HTTPException(502, str(error)) from error
+
+    @app.get("/conversations")
+    def list_conversations(user: User = Depends(current_user), db: Session = Depends(database)):
+        conversations = db.scalars(
+            select(Conversation).where(Conversation.user_id == user.id)
+            .order_by(Conversation.updated_at.desc(), Conversation.id.desc()).limit(100)
+        )
+        return [conversation_summary(conversation) for conversation in conversations]
+
+    @app.post("/conversations", status_code=201)
+    def new_conversation(user: User = Depends(current_user), db: Session = Depends(database)):
+        conversation = Conversation(user_id=user.id, updated_at=utc(datetime.now(timezone.utc)))
+        db.add(conversation)
+        db.commit()
+        return conversation_summary(conversation)
+
+    @app.get("/conversations/{conversation_id}")
+    def conversation_history(conversation_id: int, before: int | None = None,
+                             user: User = Depends(current_user), db: Session = Depends(database)):
+        conversation = owned(Conversation, conversation_id, user, db)
+        query = select(ChatTurn).where(ChatTurn.conversation_id == conversation.id)
+        if before is not None:
+            query = query.where(ChatTurn.id < before)
+        turns = list(db.scalars(query.order_by(ChatTurn.id.desc()).limit(51)))
+        previous_page = turns[49].id if len(turns) == 51 else None
+        return {**conversation_summary(conversation), "turns": [turn_data(turn) for turn in reversed(turns[:50])],
+                "before": previous_page}
+
+    @app.patch("/conversations/{conversation_id}")
+    def rename_conversation(conversation_id: int, data: ConversationTitle,
+                            user: User = Depends(current_user), db: Session = Depends(database)):
+        conversation = owned(Conversation, conversation_id, user, db)
+        conversation.title = data.title
+        db.commit()
+        return conversation_summary(conversation)
+
+    @app.delete("/conversations/{conversation_id}", status_code=204)
+    def delete_conversation(conversation_id: int, user: User = Depends(current_user), db: Session = Depends(database)):
+        conversation = owned(Conversation, conversation_id, user, db)
+        db.execute(delete(ChatTurn).where(ChatTurn.conversation_id == conversation.id))
+        db.delete(conversation)
+        db.commit()
+
+    @app.post("/conversations/{conversation_id}/turns", status_code=201)
+    async def send_turn(conversation_id: int, data: QuestionInput,
+                        user: User = Depends(current_user), db: Session = Depends(database)):
+        conversation = owned(Conversation, conversation_id, user, db)
+        prior = list(db.scalars(
+            select(ChatTurn).where(ChatTurn.conversation_id == conversation.id, ChatTurn.answer.is_not(None))
+            .order_by(ChatTurn.id.desc()).limit(6)
+        ))
+        history = [(turn.prompt, turn.answer) for turn in reversed(prior)]
+        memory = recent_memories(db, user, data.include_saved_memory)
+        limit(db, user.id, "ai", 60)
+        api_key, model = model_config()
+        turn = ChatTurn(conversation_id=conversation.id, prompt=data.message)
+        if not conversation.title:
+            conversation.title = " ".join(data.message.split())[:95]
+        conversation.updated_at = utc(datetime.now(timezone.utc))
+        db.add(turn)
+        db.flush()
+        turn_id = turn.id
+        db.commit()
+
+        if api_key and model:
+            try:
+                result = await ask_openai(data.message, memory=memory, search_web=data.search_web,
+                                          api_key=api_key, model=model, history=history)
+            except IntelligenceUnavailable as error:
+                answer, sources, message = None, [], str(error)
+            else:
+                answer, sources, message = result["answer"], result["sources"], None
+        else:
+            answer, sources, message = None, [], "Dave’s AI provider is not connected. Your message was saved."
+
+        turn = db.get(ChatTurn, turn_id, populate_existing=True)
+        if turn is None:
+            raise HTTPException(404, "Conversation no longer exists.")
+        turn.answer = answer
+        turn.sources = json.dumps(sources)
+        turn.error = message
+        db.commit()
+        return turn_data(turn)
+
+    @app.get("/admin/analytics")
+    def analytics(user: User = Depends(current_user), db: Session = Depends(database)):
+        if not user.admin:
+            raise HTTPException(403, "Administrator access required.")
+        return {label: db.scalar(select(func.count()).select_from(model))
+                for label, model in (("users", User), ("tasks", Task), ("plans", Plan), ("reminders", Reminder), ("conversations", Conversation), ("chat_turns", ChatTurn))}
+
+    install(app, database, current_user, origin)
+    return app
