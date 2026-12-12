@@ -61,3 +61,13 @@ Create the initial admin by promoting a known account in the database; there is 
 ### Release verification and remaining gates
 
 Automated tests use provider doubles only inside tests; production adapters always call real providers or fail clearly. Offline tests do not establish that live OAuth, email, SMS or voice work. A full public launch remains blocked until provider credentials, persistent storage, scheduler uptime and live end-to-end tests are completed. Google may require OAuth app verification for external users. This release remains an invite-only preview, not a completed public SaaS launch.
+
+## Phone answering and WhatsApp
+
+In the mounted DayPilot service, open **Reminders** to verify email, connect Google, verify a mobile number and opt in to each channel separately. Use **Settings** for appearance and sign-out.
+
+- Set the existing Twilio account SID, auth token and Verify service SID, plus `OPENAI_API_KEY` and `DAVE_OPENAI_MODEL`. Set `DAVE_PHONE_LINES` privately on Render to a JSON object mapping each verified mobile number to its own dedicated Twilio number. Use international E.164 format for both. Duplicate assignments fail closed.
+- Configure the Twilio voice number to POST to `https://daypilot-ai-28fd.onrender.com/dave/hooks/twilio/calls`. Configure its approved WhatsApp sender to POST to `https://daypilot-ai-28fd.onrender.com/dave/hooks/twilio/whatsapp`. Use the exact public origin without query parameters. For standalone deployment omit the /dave prefix.
+- A personal SIM requires carrier forwarding to the assigned line. WhatsApp requires a supported business sender. Phone verification does not grant access to a personal WhatsApp account.
+- Incoming calls get a disclosure, one transcribed message and an acknowledgement. Incoming WhatsApp texts get a single AI acknowledgement. No personal workspace data or tools are passed to this model. The inbox stores sender, timestamp and message text. Before enabling, arrange consent, retention, production storage and an always-on host. Leave channels off until configured and tested with approved numbers. Provider charges can apply.
+- Browser voice sessions request 500 maximum output tokens per reply. This is not an account balance or a spending cap. Voice requires separate provider access. Google OAuth on the mounted app must use `https://daypilot-ai-28fd.onrender.com/dave/integrations/google/callback`.

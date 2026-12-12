@@ -82,6 +82,8 @@ async function load(initialConfig) {
     byId("auth-shell").hidden = false;
     workspaceVersion += 1;
     chat.reset();
+    byId("settings").close();
+    byId("settings-email").textContent = "";
     connections.stop();
     for (const id of ["account", "tasks", "memories", "reminders", "slots", "due", "unscheduled", "counts"]) {
       byId(id).replaceChildren();
@@ -240,6 +242,7 @@ submit("auth", async (data) => {
 });
 
 byId("logout").addEventListener("click", run(async () => {
+  byId("settings").close();
   connections.stop();
   await api("/auth/logout", "POST");
   setRegistration(false);
@@ -297,6 +300,10 @@ if (recognition) {
   dictation.onend = () => { dictate.disabled = false; };
 }
 
+byId("settings-open").onclick = () => {
+  byId("settings-email").textContent = byId("account").textContent;
+  byId("settings").showModal();
+};
 const theme = byId("theme");
 function applyTheme(value) {
   theme.value = value;

@@ -49,15 +49,13 @@
 <button type="button" data-panel="plan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4 M8 15h4"/></svg>Daily plan</button>
 <button type="button" data-panel="reminder"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17h16l-2-4V9a6 6 0 0 0-12 0v4z M10 20q2 3 4 0"/></svg>Reminders</button>
 <button type="button" data-panel="memory"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg>Saved memory</button>
-<button type="button" data-panel="connections"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 15l6-6 M12 6l2-2a4 4 0 0 1 6 6l-3 3 M7 11l-3 3a4 4 0 0 0 6 6l2-2"/></svg>Gmail &amp; connections</button>
 <button type="button" data-panel="admin" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V9 M11 20V4 M18 20v-7"/></svg>Admin</button>
 </nav><label class="search-label"><span class="sr-only">Search conversations</span> <input id="chat-search" type="search" placeholder="Search conversations"></label>
       <h2>Conversations</h2>
       <ul id="chat-list" class="chat-list"></ul>
       <div class="sidebar-bottom">
         <p id="account"></p>
-        <label>Theme <select id="theme"><option>System</option><option>Light</option><option>Dark</option></select></label>
-        <button id="logout" type="button" class="subtle">Sign out</button>
+        <button id="settings-open" type="button" aria-haspopup="dialog" class="subtle">⚙ &nbsp; Settings</button>
       </div>
     </aside>
 
@@ -138,25 +136,13 @@
         </form>
         <p id="due" aria-live="polite"></p>
         <ul id="reminders"></ul>
-      </section>
-      </div>
-      <section class="connections" id="connections">
-        <h2>Connections & notifications</h2>
+        <div class="connections" id="connections">
+        <h3>Connect your accounts</h3>
         <p id="connection-status" role="status"></p>
         <p>Verify your email to use external connections. Voice audio goes to the AI provider when you start a call.</p>
         <button id="email-code" type="button">Email me a verification code</button>
         <form id="email-verify"><label>Email code <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label><button>Verify email</button></form>
-        <form id="phone-start"><label>Mobile number with country code <input name="phone" type="tel" placeholder="+971…" required></label><button>Send SMS code</button></form>
-        <form id="phone-verify"><label>SMS code <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label><button>Verify mobile</button></form>
-        <form id="preferences">
-          <label>Reminder delivery <select name="reminder_channel"><option value="browser">In this browser</option><option value="email">Email</option><option value="sms">SMS</option></select></label>
-          <label><input name="email_marketing" type="checkbox"> I want dave.ai news and campaigns by email</label>
-          <label><input name="sms_marketing" type="checkbox"> I want dave.ai news and campaigns by SMS</label>
-          <button>Save notification preferences</button>
-        </form>
-        <p>Browser alarms require this page to stay open. Email/SMS reminders require configured delivery and a running scheduler.</p>
-        <button id="enable-alarms" type="button">Enable browser alarm sound</button>
-        <h3>Gmail &amp; Google Calendar</h3>
+        <details><summary>Gmail &amp; Google Calendar</summary>
         <p id="google-status" role="status"></p>
         <button hidden id="connect-google" type="button">Connect Gmail & Google Calendar</button>
         <div id="google-tools" hidden>
@@ -167,7 +153,38 @@
         <h3>Upcoming calendar events</h3><ul id="calendar-events"></ul>
         <form id="calendar-create"><label>Event <input name="title" maxlength="200" required></label><label>Start <input name="start" type="datetime-local" required></label><label>End <input name="end" type="datetime-local" required></label><button>Create calendar event</button></form>
         </div>
+        </details>
+        <details><summary>Connect your phone</summary>
+        <p id="phone-status"></p>
+        <form id="phone-start"><label>Mobile number with country code <input name="phone" type="tel" placeholder="+971…" required></label><button>Send SMS code</button></form>
+        <form id="phone-verify"><label>SMS code <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label><button>Verify mobile</button></form>
+        </details>
+        <details><summary>Calls &amp; WhatsApp</summary>
+          <p id="line-status" role="status"></p>
+          <p>Dave takes one spoken message per call and acknowledges incoming WhatsApp texts. Messages are saved here and processed by AI. Only your assigned business line is supported.</p>
+          <form id="answering">
+            <label><input type="checkbox" name="calls"> Answer calls with Dave</label>
+            <label><input type="checkbox" name="whatsapp"> Reply to WhatsApp messages</label>
+            <button>Save answering preferences</button>
+          </form>
+          <h3>Recent messages</h3>
+          <button type="button" id="refresh-reception" class="subtle">Refresh inbox</button>
+          <ul id="reception-inbox"></ul>
+        </details>
+        <details><summary>Reminder delivery &amp; alarms</summary>
+        <form id="preferences">
+          <label>Reminder delivery <select name="reminder_channel"><option value="browser">In this browser</option><option value="email">Email</option><option value="sms">SMS</option></select></label>
+          <label><input name="email_marketing" type="checkbox"> I want dave.ai news and campaigns by email</label>
+          <label><input name="sms_marketing" type="checkbox"> I want dave.ai news and campaigns by SMS</label>
+          <button>Save notification preferences</button>
+        </form>
+        <p>Browser alarms require this page to stay open. Email/SMS reminders require configured delivery and a running scheduler.</p>
+        <button id="enable-alarms" type="button">Enable browser alarm sound</button>
+        </details>
+        </div>
       </section>
+      </div>
+
       <section id="admin" hidden><h2>Admin analytics</h2><dl id="counts"></dl>
         <h3>Email & SMS campaigns</h3><p>Only verified, opted-in users are eligible. Review a draft before queueing delivery.</p>
         <form id="campaign"><label>Channel <select name="channel"><option value="email">Email</option><option value="sms">SMS</option></select></label><label>Subject <input name="subject" maxlength="200" required></label><label>Campaign message <textarea name="body" maxlength="4000" required></textarea></label><button>Save campaign draft</button></form>
@@ -183,7 +200,7 @@
             <label class="chip"><input name="memory" type="checkbox"> Memory</label>
             <span class="spacer"></span>
             <button id="voice-mute" type="button" class="subtle" aria-pressed="false" hidden>Mute</button>
-            <button id="voice-call" type="button" aria-pressed="false">Talk to Dave</button>
+            <button id="voice-call" title="Up to 500 output tokens per spoken reply" type="button" aria-pressed="false">Talk to Dave</button>
             <button id="dictate" type="button" class="subtle" hidden>Dictate</button>
             <button id="send-message" type="submit" aria-label="Send message">↑</button>
           </div>
@@ -197,6 +214,14 @@
 
 
 
+    <dialog id="settings" aria-labelledby="settings-heading">
+      <div class="dialog-heading"><h2 id="settings-heading">Settings</h2><form method="dialog"><button class="subtle" aria-label="Close settings">✕</button></form></div>
+      <p id="settings-email"></p>
+      <div class="settings-content">
+        <label>Theme <select id="theme"><option>System</option><option>Light</option><option>Dark</option></select></label>
+        <button id="logout" type="button" class="subtle">Sign out</button>
+      </div>
+    </dialog>
     <dialog id="rename-dialog" aria-labelledby="rename-heading">
       <form id="rename-form" class="dialog-form">
         <h2 id="rename-heading">Rename chat</h2>

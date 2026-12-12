@@ -34,7 +34,7 @@ export function setupChat(api, run) {
     }
     tools.classList.toggle("show-admin", key === "admin");
     if (selected) {
-      byId("tools-heading").textContent = key === "connections" ? "Connections" : selected.querySelector("h2").textContent;
+      byId("tools-heading").textContent = selected.querySelector("h2").textContent;
       tools.scrollTop = 0;
       toggleSidebar(false);
       document.dispatchEvent(new Event("refresh-tools"));

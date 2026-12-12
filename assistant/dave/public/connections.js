@@ -31,11 +31,42 @@ export function setupConnections(api, run, submit) {
       : !s.email_verified ? 'Verify your account email before connecting Google.'
       : 'Allow Dave to read Gmail, send messages you approve and manage calendar events.';
     if (!s.available.email) el('connection-status').textContent += ' Email delivery is unavailable until the sender is connected.';
+    el('phone-status').textContent = s.phone_verified ? 'Verified · ' + s.phone :
+      !s.available.otp ? 'SMS verification needs a Twilio Verify connection.' :
+      !s.email_verified ? 'Verify your email first.' : 'Enter your mobile number to receive a verification code.';
+    el('phone-start').hidden = el('phone-verify').hidden = !s.email_verified || !s.available.otp;
+    const line = s.reception;
+    el('line-status').textContent = line.ready ? 'Assigned line · ' + line.number :
+      !s.phone_verified ? 'Connect and verify your phone first.' :
+      'An assigned Twilio line and AI provider are required.';
+    for (const key of ['calls','whatsapp']) {
+      const field = el('answering').elements[key];
+      field.checked = line[key];
+      field.disabled = !line.ready && !line[key];
+    }
+    el('answering').querySelector('button').disabled = !line.ready && !line.calls && !line.whatsapp;
     const form = el('preferences');
     form.elements.reminder_channel.value = s.reminder_channel;
     form.elements.email_marketing.checked = s.email_marketing;
     form.elements.sms_marketing.checked = s.sms_marketing;
   }
+  submit('answering',async data=>{
+    await api('/reception','PUT',{calls:data.has('calls'),whatsapp:data.has('whatsapp')});
+    await load();
+    el('notice').textContent='Answering preferences saved.';
+  });
+  let inboxVersion=0;
+  async function refreshReception() {
+    const version=++inboxVersion;
+    const items=await api('/reception');
+    if(version!==inboxVersion) return;
+    list('reception-inbox',items,m=>new Date(m.created*1000).toLocaleString()+' · '+(m.channel==='calls'?'Call':'WhatsApp')+' · '+m.sender+' — '+m.body);
+    if(!items.length) el('reception-inbox').textContent='No messages yet.';
+  }
+  el('refresh-reception').onclick=run(refreshReception);
+  el('answering').closest('details').addEventListener('toggle',run(async event=>{
+    if(event.target.open) await refreshReception();
+  }));
   el('email-code').onclick = run(async () => { await api('/verify/email/start', 'POST'); el('notice').textContent = 'Verification code sent. Check your email.'; });
   submit('email-verify', async (data) => { await api('/verify/email/check','POST',Object.fromEntries(data)); el('email-verify').reset(); await load(); });
   submit('phone-start', async (data) => { await api('/verify/phone/start','POST',Object.fromEntries(data)); el('notice').textContent = 'SMS verification code sent.'; });
@@ -113,7 +144,7 @@ export function setupConnections(api, run, submit) {
     const status=await api('/integrations/status','GET',undefined,signal);
     if(signal.aborted) return;
     if(!status.available.voice) throw new Error('Voice calls are unavailable until the AI provider is connected.');
-    if(!status.email_verified) throw new Error('Verify your email in Connections to start a voice call.');
+    if(!status.email_verified) throw new Error('Verify your email under Reminders to start a voice call.');
 
       if(!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) throw new Error('Voice needs a supported browser on HTTPS.');
       const input=await navigator.mediaDevices.getUserMedia({audio:true});
@@ -143,7 +174,7 @@ export function setupConnections(api, run, submit) {
       };
       peer.onconnectionstatechange=()=>{
         if(signal.aborted) return;
-        if(peer.connectionState==='connected') el('call-status').textContent='Connected — speak naturally. Dave’s voice is AI-generated. This call ends after 10 minutes.';
+        if(peer.connectionState==='connected') el('call-status').textContent='Connected — speak naturally. Dave’s voice is AI-generated. Up to 500 output tokens per reply. This call ends after 10 minutes.';
         if(['failed','closed','disconnected'].includes(peer.connectionState)) stopVoice();
       };
       const offer=await peer.createOffer();
@@ -177,7 +208,9 @@ export function setupConnections(api, run, submit) {
   function stop() {
     stopVoice(); alarmed.clear(); pendingAction=null; pendingCancel=null;
     el('action-review').close();
-    for(const id of ['inbox','calendar-events','campaign-list','delivery-list','connection-status']) el(id).replaceChildren();
+    inboxVersion++;
+    for(const item of document.querySelectorAll('.connections details')) item.open=false;
+    for(const id of ['reception-inbox','line-status','phone-status','inbox','calendar-events','campaign-list','delivery-list','connection-status']) el(id).replaceChildren();
     if(audioContext) {void audioContext.close();audioContext=null;}
   }
   window.addEventListener('pagehide',stopVoice);

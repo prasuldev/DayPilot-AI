@@ -161,7 +161,8 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
     @app.middleware("http")
     async def protect(request: Request, call_next):
         if (request.method not in {"GET", "HEAD", "OPTIONS"}
-                and request.url.path != mount_path + "/internal/notifications/run"
+                and request.url.path not in {mount_path + "/internal/notifications/run",
+                    mount_path + "/hooks/twilio/calls", mount_path + "/hooks/twilio/whatsapp"}
                 and request.headers.get("origin") != origin):
             return Response(status_code=403)
         response = await call_next(request)

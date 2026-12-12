@@ -6,7 +6,7 @@ test('cancel while waiting for microphone releases late tracks and never starts 
   const nodes = new Map();
   function getElementById(id) {
     if (!nodes.has(id)) nodes.set(id, {
-      addEventListener() {}, setAttribute(k,v) {this[k]=v}, getAttribute(k) {return this[k]}
+      closest() {return this}, addEventListener() {}, setAttribute(k,v) {this[k]=v}, getAttribute(k) {return this[k]}
     });
     return nodes.get(id);
   }

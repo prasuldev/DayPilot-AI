@@ -167,3 +167,47 @@ def test_invalid_calendar_range_rejected_before_provider(env):
     client,engine=env
     mark_verified(engine)
     assert client.post('/integrations/calendar',headers=HEADERS,json={'title':'Invalid','start':'2030-01-02T12:00:00Z','end':'2030-01-02T11:00:00Z'}).status_code==422
+
+
+def test_reception_signed_opt_in_and_isolation(env,monkeypatch):
+    import hmac,base64
+    from dave import reception
+    client,engine=env
+    mark_verified(engine)
+    phone='+971500000001'
+    line='+12025550128'
+    monkeypatch.setenv('DAVE_PHONE_LINES', json.dumps({phone:line}))
+    monkeypatch.setenv('OPENAI_API_KEY','testing')
+    monkeypatch.setenv('DAVE_OPENAI_MODEL','testing')
+    choices={'calls':True,'whatsapp':True}
+    def save(values):
+        return client.put('/reception',headers=HEADERS,json=values)
+    assert save(choices).status_code==403
+    with Session(engine) as db:
+        prefs=db.scalar(select(Preferences))
+        prefs.phone=phone
+        prefs.phone_verified=True
+        db.commit()
+    assert client.get('/integrations/status').json()['reception']['voice_limit']==500
+    def send(channel,**fields):
+        path='/hooks/twilio/'+channel
+        data={'AccountSid':'test-provider-credential','From':phone,'To':line,**fields}
+        signed=ORIGIN+path+''.join(k+v for k,v in sorted(data.items()))
+        sig=base64.b64encode(hmac.digest(b'test-provider-credential', signed.encode(),'sha1')).decode()
+        return client.post(path,data=data,headers={'X-Twilio-Signature':sig})
+    assert 'Reject' in send('calls',CallSid='CA1').text
+    assert save(choices).status_code==200
+    assert client.post('/hooks/twilio/calls',data={'To':line}).status_code==403
+    assert 'Gather' in send('calls',CallSid='CA1').text
+    async def answer(body):
+        return 'Thanks & goodbye'
+    monkeypatch.setattr(reception,'reply',answer)
+    assert 'Thanks &amp; goodbye' in send('calls',CallSid='CA1',SpeechResult='Call me').text
+    msg=dict(To='whatsapp:'+line,MessageSid='SM1',Body='Hello')
+    assert '<Message>' in send('whatsapp',**msg).text
+    assert '<Message>' not in send('whatsapp',**msg).text
+    assert len(client.get('/reception').json())==2
+    assert save(dict(calls=False,whatsapp=False)).status_code==200
+    assert 'Reject' in send('calls',CallSid='CA2').text
+    client.post('/auth/register',headers=HEADERS,json={'email':'two@example.org','password':'another good test password'})
+    assert client.get('/reception').json()==[]
