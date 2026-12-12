@@ -33,7 +33,7 @@ export function Header() {
           }
         }}>
         {links.map(([label, href]) => <a key={href} href={href} onClick={() => setOpen(false)}>{label}</a>)}
-        <a href="https://dave-assistant-preview.onrender.com">Open Dave</a>
+        <a href="https://daypilot-ai-28fd.onrender.com/dave/">Open Dave</a>
         <a className="nav-contact" href="#contact" onClick={() => setOpen(false)}>Contact <ArrowUpRight size={15} aria-hidden="true" /></a>
       </nav>
       <div className="theme">

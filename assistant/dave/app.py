@@ -99,7 +99,7 @@ def serialize(record, *fields):
     return {key: getattr(record, key) for key in ("id", *fields)}
 
 
-def create_app(database_url=None, *, origin=None):
+def create_app(database_url=None, *, origin=None, mount_path=""):
     temporary_storage = os.environ.get("DAVE_TEMPORARY_PREVIEW") == "1"
     temporary_directory = TemporaryDirectory(prefix="dave-preview-") if temporary_storage else None
     database_url = database_url or (
@@ -160,7 +160,7 @@ def create_app(database_url=None, *, origin=None):
     @app.middleware("http")
     async def protect(request: Request, call_next):
         if (request.method not in {"GET", "HEAD", "OPTIONS"}
-                and request.url.path != "/internal/notifications/run"
+                and request.url.path != mount_path + "/internal/notifications/run"
                 and request.headers.get("origin") != origin):
             return Response(status_code=403)
         response = await call_next(request)
@@ -443,5 +443,5 @@ def create_app(database_url=None, *, origin=None):
         return {label: db.scalar(select(func.count()).select_from(model))
                 for label, model in (("users", User), ("tasks", Task), ("plans", Plan), ("reminders", Reminder), ("conversations", Conversation), ("chat_turns", ChatTurn))}
 
-    install(app, database, current_user, origin)
+    install(app, database, current_user, origin + mount_path, mount_path)
     return app

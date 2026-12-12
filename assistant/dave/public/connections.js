@@ -152,7 +152,7 @@ export function setupConnections(api, run, submit) {
     el('unsubscribe-dialog').showModal();
     el('unsubscribe-confirm').onclick=run(async()=>{
       await api('/unsubscribe','POST',{token});
-      history.replaceState(null,'','/');
+      history.replaceState(null,'','./');
       el('unsubscribe-dialog').close();
       el('notice').textContent='You have been unsubscribed.';
     });

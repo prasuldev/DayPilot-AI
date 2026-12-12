@@ -10,7 +10,7 @@ DayPilot AI includes the original desktop planner and Dave, the personal assista
 
 The desktop planner uses local storage. The web workspace uses separate per-account records. Desktop data is never uploaded automatically.
 
-For Render, connect the assistant service to this repository with root directory `assistant` and the static site with root directory `website`. Use the branch containing this migration. The included Blueprint is for the temporary assistant preview only. Redeploying the temporary preview resets its test data.
+The existing DayPilot-AI Render service runs from the repository root with `pip install ".[api]"` and `uvicorn productivity_agent.server:app --host 0.0.0.0 --port $PORT`. Set DAVE_TEMPORARY_PREVIEW=1 and generate a DAVE_PREVIEW_INVITE for temporary use. Dave runs at /dave/ and the original shared planner remains at /. Only use test data. The preview resets at restart. Use /dave/integrations/google/callback for OAuth. The standalone Blueprint is unnecessary on this service.
 
 # Personal AI Productivity Agent
 

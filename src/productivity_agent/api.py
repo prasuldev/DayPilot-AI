@@ -9,7 +9,7 @@ from .scheduler import build_plan_windows
 from .storage import Repository
 
 
-def create_app(database_path: str | Path):
+def create_app(database_path: str | Path, *, with_dave=False):
     try:
         from fastapi import FastAPI, HTTPException
         from fastapi.responses import HTMLResponse
@@ -38,7 +38,10 @@ def create_app(database_path: str | Path):
     @app.get("/", response_class=HTMLResponse)
     def home():
         dashboard_path = Path(__file__).with_name("dashboard.html")
-        return dashboard_path.read_text(encoding="utf-8")
+        html = dashboard_path.read_text(encoding="utf-8")
+        if with_dave:
+            html = html.replace("<!-- DAVE_LINK -->", '<a class="nav" href="/dave/">✦ &nbsp; Talk to Dave</a>')
+        return html
 
     @app.get("/health")
     def health():

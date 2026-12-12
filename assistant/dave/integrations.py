@@ -133,7 +133,7 @@ async def google(db, user, method, path, **kwargs):
                                    headers={'Authorization': f'Bearer {token}'}, **kwargs)
 
 
-def install(app, database, current_user, origin):
+def install(app, database, current_user, origin, mount_path=""):
     def admin(user=Depends(current_user)):
         if not user.admin:
             raise HTTPException(403, 'Administrator access required.')
@@ -240,7 +240,7 @@ def install(app, database, current_user, origin):
         db.commit()
         # Separate short-lived Lax cookie binds the cross-site callback to the initiating browser.
         response.set_cookie('dave-oauth', state, max_age=600, httponly=True,
-                            secure=origin.startswith('https'), samesite='lax', path='/integrations/google/callback')
+                            secure=origin.startswith('https'), samesite='lax', path=mount_path + '/integrations/google/callback')
         params = {'client_id': client_id, 'redirect_uri': origin + '/integrations/google/callback',
                   'response_type': 'code', 'scope': ' '.join(SCOPES), 'state': state,
                   'access_type': 'offline', 'prompt': 'consent', 'code_challenge_method': 'S256',
@@ -271,8 +271,8 @@ def install(app, database, current_user, origin):
         db.merge(GoogleConnection(user_id=context['user_id'], scopes=token['scope'],
                                  encrypted_token=providers.cipher().encrypt(json.dumps(token).encode()).decode()))
         db.commit()
-        response = RedirectResponse('/?google=connected', status_code=303)
-        response.delete_cookie('dave-oauth', path='/integrations/google/callback')
+        response = RedirectResponse(mount_path + '/?google=connected', status_code=303)
+        response.delete_cookie('dave-oauth', path=mount_path + '/integrations/google/callback')
         return response
 
     @app.delete('/integrations/google')

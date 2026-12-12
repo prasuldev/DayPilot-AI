@@ -8,7 +8,7 @@ const chat = setupChat(api, run);
 const connections = setupConnections(api, run, submit);
 
 async function api(path, method = "GET", data) {
-  const response = await fetch(path, {
+  const response = await fetch("." + path, {
     method,
     headers: data ? { "Content-Type": "application/json" } : undefined,
     body: data ? JSON.stringify(data) : undefined,
