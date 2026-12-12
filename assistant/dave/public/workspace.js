@@ -108,6 +108,12 @@ async function load(initialConfig) {
     execute: (record) => api(`/reminders/${record.id}/acknowledge`, "POST"),
   });
   const plan = data.plans[0];
+  const now = new Date();
+  byId("day-date").textContent = now.toLocaleDateString(undefined, {weekday:"long",month:"long",day:"numeric"});
+  byId("greeting").textContent = now.getHours() < 12 ? "Good morning" : now.getHours() < 18 ? "Good afternoon" : "Good evening";
+  byId("open-count").textContent = data.open_count;
+  byId("reminder-count").textContent = data.reminder_count;
+  byId("slot-count").textContent = plan?.slots.length ?? 0;
   items("slots", plan?.slots ?? [], (slot) => `${localTime(slot.start)} · ${slot.title}`);
   byId("unscheduled").textContent = plan ? `${plan.unscheduled_task_ids.length} task(s) did not fit.` : "";
   await Promise.all([showDue(), loadAdmin(), connections.load(), entering ? chat.refreshSidebar() : undefined]);
@@ -141,10 +147,25 @@ async function loadAdmin() {
   }
 }
 
+for (const card of document.querySelectorAll("[data-open]")) {
+  const target = document.querySelector('[data-panel="' + card.dataset.open + '"]');
+  card.prepend(target.querySelector("svg").cloneNode(true));
+  card.onclick = () => target.click();
+}
+function revealPassword(show) {
+  byId("password").type = show ? "text" : "password";
+  byId("reveal").setAttribute("aria-pressed", String(show));
+  byId("reveal").setAttribute("aria-label", show ? "Hide password" : "Show password");
+}
+byId("reveal").onclick = () => revealPassword(byId("password").type === "password");
 let registering = false;
 let inviteRequired = false;
 function setRegistration(enabled) {
   registering = enabled;
+  revealPassword(false);
+  byId("password").placeholder = enabled ? "At least 12 characters" : "Enter your password";
+  byId("auth-intro").textContent = enabled ? "Set up your personal workspace." : "Sign in to your Dave workspace.";
+  byId("switch-copy").textContent = enabled ? "Already have an account?" : "New to Dave?";
   byId("forgot").hidden = enabled;
   const form = byId("auth");
   const invite = form.elements.invite_code;
@@ -152,7 +173,7 @@ function setRegistration(enabled) {
   invite.disabled = byId("invite-label").hidden = !invite.required;
   invite.value = form.elements.password.value = "";
   form.elements.password.autocomplete = enabled ? "new-password" : "current-password";
-  byId("auth-title").textContent = enabled ? "Create your Dave account" : "Sign in to Dave";
+  byId("auth-title").textContent = enabled ? "Create your Dave account" : "Welcome back";
   byId("auth-submit").textContent = enabled ? "Create account" : "Sign in";
   byId("auth-switch").textContent = enabled ? "Back to sign in" : "Create account";
   notice.textContent = "";
@@ -210,6 +231,7 @@ submit("auth", async (data) => {
   try {
     await api(`/auth/${action}`, "POST", Object.fromEntries(data));
   } finally {
+    revealPassword(false);
     byId("auth-switch").disabled = false;
     byId("auth").elements.password.value = "";
     byId("auth").elements.invite_code.value = "";

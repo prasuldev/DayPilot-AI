@@ -273,6 +273,10 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
 
         return {
             "email": user.email,
+            "open_count": db.scalar(select(func.count()).select_from(Task).where(
+                Task.user_id == user.id, Task.status == "pending")),
+            "reminder_count": db.scalar(select(func.count()).select_from(Reminder).where(
+                Reminder.user_id == user.id, Reminder.acknowledged.is_(False))),
             "tasks": [serialize(t, "title", "minutes", "priority", "deadline", "status") for t in latest(Task)],
             "memories": [serialize(m, "text") for m in latest(Memory)],
             "reminders": [serialize(r, "title", "due_at", "acknowledged") for r in latest(Reminder)],

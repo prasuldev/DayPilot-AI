@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="robots" content="noindex">
+  <link rel="icon" href="./assets/mark.svg">
   <title>dave.ai | Dave personal assistant</title>
   <link rel="stylesheet" href="./assets/workspace.css">
   <script type="module" src="./assets/workspace.js"></script>
@@ -12,15 +13,22 @@
 <main>
   <p id="notice" role="status" class="notice"></p>
   <div id="auth-shell" class="auth-shell" hidden>
-    <div class="auth-art"><span class="orb" aria-hidden="true"></span><strong>dave<span>.ai</span></strong><p>DayPilot AI · Your conversations and plans, together.</p></div>
+    <div class="auth-art">
+      <strong class="brand"><img src="./assets/mark.svg" alt="">dave.ai</strong>
+      <div class="art-copy"><h2>Your day, <br>in sync.</h2><p>One place to talk, plan and remember.</p></div>
+    </div>
     <form id="auth" class="auth-card">
-      <h1 id="auth-title">Sign in to Dave</h1>
-      <p id="auth-preview" class="preview-note" hidden>Temporary preview. Use test data only. Accounts and plans reset when the service restarts.</p>
-      <label>Email <input name="email" type="email" autocomplete="username" required></label>
-      <label>Password (12+ characters) <input name="password" type="password" autocomplete="current-password" minlength="12" maxlength="128" required></label>
+      <div><h1 id="auth-title">Welcome back</h1><p id="auth-intro">Sign in to your Dave workspace.</p></div>
+      <label>Email address<input name="email" type="email" placeholder="you@example.com" autocomplete="username" required></label>
+      <div class="password-field">
+        <div><label for="password">Password</label><button type="button" id="forgot">Forgot password?</button></div>
+        <input id="password" name="password" type="password" placeholder="Enter your password" autocomplete="current-password" minlength="12" maxlength="128" required>
+        <button type="button" id="reveal" aria-label="Show password" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M3 3l18 18"/></svg></button>
+      </div>
       <label id="invite-label" hidden>Preview invite code <input name="invite_code" type="password" maxlength="128" autocomplete="off" disabled></label>
-      <div class="actions"><button id="auth-submit">Sign in</button><button id="auth-switch" type="button" class="subtle">Create account</button></div>
-      <button type="button" id="forgot" class="subtle">Forgot password?</button>
+      <button id="auth-submit">Sign in</button>
+      <div class="switch"><span id="switch-copy">New to Dave?</span> <button id="auth-switch" type="button">Create account</button></div>
+      <p id="auth-preview" class="preview-note" hidden>Preview only · Use test data. Accounts and plans reset on restart.</p>
     </form>
     <form id="recovery" class="auth-card" hidden>
       <h1 id="recovery-title">Reset your password</h1>
@@ -35,15 +43,15 @@
 
   <div id="workspace" class="workspace" hidden>
     <aside id="chat-sidebar" class="sidebar" aria-label="Conversations">
-      <a class="wordmark" href="./">dave<span>.ai</span></a>
+      <a class="wordmark brand" href="./"><img src="./assets/mark.svg" alt="">dave.ai</a>
       <button id="new-chat" class="new-chat" type="button"><span aria-hidden="true">＋</span> New chat</button>
-      <h2>DayPilot AI</h2><nav id="tools-nav" aria-label="DayPilot tools"><button type="button" data-panel="task"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6l2 2 4-5 M13 6h8 M4 16l2 2 4-5 M13 16h8"/></svg>Tasks</button>
+      <h2>Workspace</h2><nav id="tools-nav" aria-label="DayPilot tools"><button type="button" data-panel="task"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6l2 2 4-5 M13 6h8 M4 16l2 2 4-5 M13 16h8"/></svg>Tasks</button>
 <button type="button" data-panel="plan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4 M8 15h4"/></svg>Daily plan</button>
 <button type="button" data-panel="reminder"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17h16l-2-4V9a6 6 0 0 0-12 0v4z M10 20q2 3 4 0"/></svg>Reminders</button>
 <button type="button" data-panel="memory"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg>Saved memory</button>
 <button type="button" data-panel="connections"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 15l6-6 M12 6l2-2a4 4 0 0 1 6 6l-3 3 M7 11l-3 3a4 4 0 0 0 6 6l2-2"/></svg>Gmail &amp; connections</button>
 <button type="button" data-panel="admin" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V9 M11 20V4 M18 20v-7"/></svg>Admin</button>
-</nav><label class="search-label">Search conversations <input id="chat-search" type="search" placeholder="Search conversations"></label>
+</nav><label class="search-label"><span class="sr-only">Search conversations</span> <input id="chat-search" type="search" placeholder="Search conversations"></label>
       <h2>Conversations</h2>
       <ul id="chat-list" class="chat-list"></ul>
       <div class="sidebar-bottom">
@@ -72,9 +80,13 @@
 
       <section class="chat-scroll" id="chat-scroll" aria-label="Chat">
         <div id="empty-chat" class="empty-chat">
-          <span class="orb" aria-hidden="true"></span>
-          <h1>How can I help today?</h1>
-          <p>Ask Dave a question or work through a plan.</p>
+          <div class="day-banner"><p id="day-date"></p><h1 id="greeting">Welcome back</h1><p>What would you like to do today?</p></div>
+          <div class="day-cards">
+            <button data-open="task">Open tasks<strong id="open-count"></strong></button>
+            <button data-open="reminder">Reminders<strong id="reminder-count"></strong></button>
+            <button data-open="plan">Plan slots<strong id="slot-count"></strong></button>
+          </div>
+          <h2>Ask Dave</h2>
           <div class="suggestions">
             <button type="button" data-prompt="Help me plan a focused workday. Ask me what I need to get done.">Plan my day</button>
             <button type="button" data-prompt="Help me break a project into clear, manageable steps.">Break down a project</button>

@@ -43,6 +43,7 @@ def test_private_workspace_and_sessions(workspace):
     client.cookies.clear()
 
     register(client, "two@example.org")
+    assert client.get("/workspace").json()["open_count"] == 0
     assert client.get("/workspace").json()["tasks"] == []
     assert client.delete(f"/memories/{memory['id']}", headers=HEADERS).status_code == 404
     assert client.patch(f"/tasks/{task['id']}", json={"status": "completed"}, headers=HEADERS).status_code == 404
@@ -54,6 +55,7 @@ def test_private_workspace_and_sessions(workspace):
     engine.dispose()
     response = client.post("/auth/login", json={"email": "one@example.org", "password": PASSWORD}, headers=HEADERS)
     assert response.status_code == 200
+    assert client.get("/workspace").json()["open_count"] == 1
     assert client.get("/workspace").json()["tasks"] == [task]
     assert client.get("/admin/analytics").json()["users"] >= 2
     assert client.delete(f"/memories/{memory['id']}", headers=HEADERS).status_code == 204

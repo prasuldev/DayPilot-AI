@@ -57,6 +57,19 @@ gap:12px;padding:14px 0;border-bottom:1px solid var(--line)}
 @media(max-width:650px){aside{display:none}main{padding:20px 14px}
 header{align-items:flex-start}.date{display:none}.stats{gap:9px}
 .stat,.panel{padding:15px}.task{align-items:flex-start}.actions{flex-wrap:wrap}}
+ :root{--bg:#f4f7f6;--primary:#09695d;--line:#dce6e3;--muted:#526a67;--text:#112c2b}
+aside{background:#0d2327}.brand span{color:#97efd9}.brand{letter-spacing:-1px}
+.nav.active,.nav:hover{background:#1e4041}.nav,.side-note{color:#cee1de}
+main{min-width:0;margin:0 auto;padding-top:clamp(24px,5vw,64px)}
+h1{font-size:clamp(32px,4vw,48px);letter-spacing:-.055em}
+.stat,.panel{box-shadow:0 6px 20px #10332e06;border-radius:19px}
+.stat.featured{background:radial-gradient(ellipse at top right,#309885,transparent 68%),#0b4542}
+.stat.featured span{color:#d5fff5}.stat strong{font-size:34px;letter-spacing:-1px}
+input,select,.secondary{background:#f3f8f6;color:var(--text)}.secondary{color:var(--primary)}
+.task-name{overflow-wrap:anywhere}.columns>*{min-width:0}
+@media(max-width:650px){aside{display:flex;width:100%;align-items:center;overflow-x:auto;padding:10px;gap:8px}
+.layout{display:block}.brand,.nav{white-space:nowrap;margin:0;font-size:14px}.brand{font-size:18px}.side-note{display:none}
+.nav{padding:10px}.stat strong{font-size:27px}}
 </style>
 </head>
 <body>
@@ -72,8 +85,8 @@ header{align-items:flex-start}.date{display:none}.stats{gap:9px}
 
 <main>
 <header id="overview">
-  <div><h1>Good day 👋</h1>
-  <div class="subtitle">Make today productive, one task at a time.</div></div>
+  <div><h1>Your day</h1>
+  <div class="subtitle">Your tasks and schedule at a glance.</div></div>
   <div class="date" id="today"></div>
 </header>
 
