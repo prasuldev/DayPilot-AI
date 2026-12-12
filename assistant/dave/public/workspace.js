@@ -145,6 +145,7 @@ let registering = false;
 let inviteRequired = false;
 function setRegistration(enabled) {
   registering = enabled;
+  byId("forgot").hidden = enabled;
   const form = byId("auth");
   const invite = form.elements.invite_code;
   invite.required = enabled && inviteRequired;
@@ -156,6 +157,52 @@ function setRegistration(enabled) {
   byId("auth-switch").textContent = enabled ? "Back to sign in" : "Create account";
   notice.textContent = "";
 }
+let resetToken = new URLSearchParams(location.hash.slice(1)).get("reset");
+if (resetToken) history.replaceState(null, "", location.pathname + location.search);
+
+function showRecovery() {
+  notice.textContent = "";
+  const form = byId("recovery");
+  const change = Boolean(resetToken);
+  byId("auth").elements.password.value = "";
+  byId("auth").hidden = true;
+  byId("auth-shell").hidden = form.hidden = false;
+  byId("recovery-email").hidden = form.elements.email.disabled = change;
+  form.elements.email.value = byId("auth").elements.email.value;
+  byId("recovery-new").hidden = form.elements.password.disabled = !change;
+  byId("recovery-repeat").hidden = form.elements.confirm.disabled = !change;
+  byId("recovery-submit").textContent = change ? "Save new password" : "Send reset link";
+  byId("recovery-help").textContent = change
+    ? "Changing your password signs you out on all devices."
+    : "Enter your account email to request a link valid for 15 minutes.";
+  (change ? form.elements.password : form.elements.email).focus();
+}
+function returnToLogin() {
+  resetToken = null;
+  byId("recovery").reset();
+  byId("recovery").hidden = true;
+  byId("auth").hidden = false;
+  setRegistration(false);
+}
+byId("forgot").onclick = showRecovery;
+byId("recovery-back").onclick = returnToLogin;
+submit("recovery", async data => {
+  const back = byId("recovery-back");
+  back.disabled = true;
+  try {
+    if (!resetToken) {
+      await api("/auth/forgot-password", "POST", {email:data.get("email")});
+      byId("recovery-help").textContent = "If the account exists, check your inbox and spam folder for a reset link.";
+      return;
+    }
+    if (data.get("password") !== data.get("confirm")) throw new Error("Passwords do not match.");
+    await api("/auth/reset-password", "POST", {token:resetToken, password:data.get("password")});
+    returnToLogin();
+    notice.textContent = "Password updated. Sign in with your new password.";
+  } finally {
+    back.disabled = false;
+  }
+});
 byId("auth-switch").onclick = () => setRegistration(!registering);
 submit("auth", async (data) => {
   const action = registering ? "register" : "login";
@@ -253,6 +300,7 @@ void run(async () => {
     byId("auth-preview").hidden = !settings.temporary_storage;
     byId("temporary-preview").hidden = !settings.temporary_storage;
   });
-  await Promise.all([config, load(config)]);
+  if (resetToken) { showRecovery(); await config; }
+  else await Promise.all([config, load(config)]);
 })();
 window.setInterval(() => { if (!document.hidden || connections.armed()) void showDue().catch(() => {}); }, 15000);

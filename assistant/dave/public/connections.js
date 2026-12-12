@@ -22,6 +22,15 @@ export function setupConnections(api, run, submit) {
   async function load() {
     const s = await api('/integrations/status');
     el('connection-status').textContent = `Email ${s.email_verified ? 'verified' : 'not verified'} · Mobile ${s.phone_verified ? 'verified' : 'not verified'} · Google ${s.google_connected ? 'connected' : 'not connected'}. Available: ${Object.entries(s.available).filter(([,v]) => v).map(([k]) => k).join(', ') || 'No external providers connected yet'}.`;
+    el('google-tools').hidden = !s.google_connected;
+    el('connect-google').hidden = s.google_connected || !s.email_verified || !s.available.google;
+    el('email-code').hidden = el('email-verify').hidden = s.email_verified || !s.available.email;
+    el('google-status').textContent = s.google_connected
+      ? 'Connected. Load your inbox and calendar when you are ready.'
+      : !s.available.google ? 'Google sign-in for Gmail and Calendar has not been configured on this server.'
+      : !s.email_verified ? 'Verify your account email before connecting Google.'
+      : 'Allow Dave to read Gmail, send messages you approve and manage calendar events.';
+    if (!s.available.email) el('connection-status').textContent += ' Email delivery is unavailable until the sender is connected.';
     const form = el('preferences');
     form.elements.reminder_channel.value = s.reminder_channel;
     form.elements.email_marketing.checked = s.email_marketing;

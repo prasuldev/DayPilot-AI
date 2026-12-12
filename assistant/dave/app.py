@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 from .db import Base, ChatTurn, Conversation, LoginSession, Memory, Plan, Reminder, Task, User
 from .intelligence import IntelligenceUnavailable, ask_openai
 from .scheduling import allocate
+from .recovery import install_recovery
 from .integrations import install, limit
 
 COOKIE = "dave-session"
@@ -443,5 +444,6 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
         return {label: db.scalar(select(func.count()).select_from(model))
                 for label, model in (("users", User), ("tasks", Task), ("plans", Plan), ("reminders", Reminder), ("conversations", Conversation), ("chat_turns", ChatTurn))}
 
+    install_recovery(app, engine, database, origin + mount_path, PASSWORDS, limit_auth_attempts)
     install(app, database, current_user, origin + mount_path, mount_path)
     return app

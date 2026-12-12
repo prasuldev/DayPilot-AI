@@ -168,3 +168,51 @@ def test_conversation_history_is_saved_and_private(workspace, monkeypatch):
     assert client.delete(path, headers=HEADERS).status_code == 204
     assert client.get(path).status_code == 404
     assert client.get("/conversations").json() == []
+
+
+def test_password_recovery(workspace, monkeypatch):
+    from dave import providers
+    client, url = workspace
+    address = "recover@example.org"
+    register(client, address)
+    sent = []
+
+    async def capture(to, subject, body, key):
+        assert to == address
+        assert ORIGIN + "/#reset=" in body
+        sent.append(body.split("#reset=")[1].split()[0])
+
+    monkeypatch.setattr(providers, "email", capture)
+    monkeypatch.delenv("RESEND_API_KEY", raising=False)
+
+    def request_link(email=address):
+        return client.post("/auth/forgot-password", json={"email":email}, headers=HEADERS)
+
+    assert request_link().status_code == 503
+    monkeypatch.setenv("RESEND_API_KEY", "test")
+    monkeypatch.setenv("DAVE_EMAIL_FROM", "sender@example.org")
+    unknown = request_link("missing@example.org")
+    assert not sent
+    known = request_link()
+    assert known.status_code == unknown.status_code == 202
+    assert known.json() == unknown.json()
+    assert len(sent) == 1
+    password = "my new strong password"
+
+    def change(token):
+        return client.post("/auth/reset-password", headers=HEADERS,
+                           json={"token":token, "password":password})
+
+    with create_engine(url).begin() as conn:
+        stored = conn.execute(text("SELECT value FROM verification_challenges WHERE key LIKE 'reset:%'")).scalar()
+        assert stored and sent[0] not in stored
+        conn.execute(text("UPDATE verification_challenges SET expires=0 WHERE key LIKE 'reset:%'"))
+    assert change(sent[0]).status_code == 400
+    assert request_link().status_code == request_link().status_code == 202
+    assert change(sent[1]).status_code == 400
+    assert change(sent[2]).status_code == 200
+    assert change(sent[2]).status_code == 400
+    assert client.get("/workspace").status_code == 401
+    for value, status in [(PASSWORD,401),(password,200)]:
+        assert client.post("/auth/login",headers=HEADERS,json={"email":address,"password":value}).status_code == status
+    assert request_link().status_code == 429

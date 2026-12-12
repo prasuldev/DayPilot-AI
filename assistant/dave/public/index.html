@@ -20,6 +20,16 @@
       <label>Password (12+ characters) <input name="password" type="password" autocomplete="current-password" minlength="12" maxlength="128" required></label>
       <label id="invite-label" hidden>Preview invite code <input name="invite_code" type="password" maxlength="128" autocomplete="off" disabled></label>
       <div class="actions"><button id="auth-submit">Sign in</button><button id="auth-switch" type="button" class="subtle">Create account</button></div>
+      <button type="button" id="forgot" class="subtle">Forgot password?</button>
+    </form>
+    <form id="recovery" class="auth-card" hidden>
+      <h1 id="recovery-title">Reset your password</h1>
+      <p id="recovery-help" role="status"></p>
+      <label id="recovery-email">Account email <input name="email" type="email" autocomplete="email" required></label>
+      <label id="recovery-new" hidden>New password (12+ characters) <input name="password" autocomplete="new-password" type="password" minlength="12" maxlength="128" disabled required></label>
+      <label id="recovery-repeat" hidden>Confirm password <input name="confirm" autocomplete="new-password" type="password" minlength="12" maxlength="128" disabled required></label>
+      <button id="recovery-submit">Send reset link</button>
+      <button type="button" class="subtle" id="recovery-back">Back to sign in</button>
     </form>
   </div>
 
@@ -31,7 +41,7 @@
 <button type="button" data-panel="plan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4 M8 15h4"/></svg>Daily plan</button>
 <button type="button" data-panel="reminder"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17h16l-2-4V9a6 6 0 0 0-12 0v4z M10 20q2 3 4 0"/></svg>Reminders</button>
 <button type="button" data-panel="memory"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg>Saved memory</button>
-<button type="button" data-panel="connections"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 15l6-6 M12 6l2-2a4 4 0 0 1 6 6l-3 3 M7 11l-3 3a4 4 0 0 0 6 6l2-2"/></svg>Connections</button>
+<button type="button" data-panel="connections"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 15l6-6 M12 6l2-2a4 4 0 0 1 6 6l-3 3 M7 11l-3 3a4 4 0 0 0 6 6l2-2"/></svg>Gmail &amp; connections</button>
 <button type="button" data-panel="admin" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V9 M11 20V4 M18 20v-7"/></svg>Admin</button>
 </nav><label class="search-label">Search conversations <input id="chat-search" type="search" placeholder="Search conversations"></label>
       <h2>Conversations</h2>
@@ -134,13 +144,17 @@
         </form>
         <p>Browser alarms require this page to stay open. Email/SMS reminders require configured delivery and a running scheduler.</p>
         <button id="enable-alarms" type="button">Enable browser alarm sound</button>
-        <button id="connect-google" type="button">Connect Gmail & Google Calendar</button>
+        <h3>Gmail &amp; Google Calendar</h3>
+        <p id="google-status" role="status"></p>
+        <button hidden id="connect-google" type="button">Connect Gmail & Google Calendar</button>
+        <div id="google-tools" hidden>
         <button id="disconnect-google" type="button">Disconnect Google</button>
         <button id="refresh-google" type="button">Load inbox & calendar</button>
         <h3>Inbox</h3><ul id="inbox"></ul>
         <form id="send-mail"><h3>Send email</h3><label>Recipient <input name="to" type="email" required></label><label>Subject <input name="subject" maxlength="200" required></label><label>Message <textarea name="body" maxlength="10000" required></textarea></label><button>Review email</button></form>
         <h3>Upcoming calendar events</h3><ul id="calendar-events"></ul>
         <form id="calendar-create"><label>Event <input name="title" maxlength="200" required></label><label>Start <input name="start" type="datetime-local" required></label><label>End <input name="end" type="datetime-local" required></label><button>Create calendar event</button></form>
+        </div>
       </section>
       <section id="admin" hidden><h2>Admin analytics</h2><dl id="counts"></dl>
         <h3>Email & SMS campaigns</h3><p>Only verified, opted-in users are eligible. Review a draft before queueing delivery.</p>
