@@ -35,8 +35,9 @@ export function setupConnections(api, run, submit) {
     if(style==='default')return;
     const voice=preferredVoice();
     if(voice){reply.voice=voice;reply.lang=voice.lang;}
-    reply.pitch=style==='male'?(voice?1.13:0.98):1.10;
-    reply.rate=1.06;
+    reply.pitch=style==='male'?(voice?1.06:0.98):1.04;
+    reply.rate=0.94;
+    reply.volume=0.80;
   }
   document.addEventListener?.('dave-voice',event=>chooseVoice(event.detail));
   async function load() {
@@ -200,8 +201,9 @@ export function setupConnections(api, run, submit) {
       if(['canceled','interrupted'].includes(event.error))return;
       const backup=new window.SpeechSynthesisUtterance(text);
       backup.lang='en-US';
-      backup.pitch=style==='male'?0.98:style==='female'?1.10:1;
-      backup.rate=1.06;
+      backup.pitch=style==='male'?0.98:style==='female'?1.04:1;
+      backup.rate=style==='default'?1:0.94;
+      backup.volume=style==='default'?1:0.80;
       backup.onend=()=>done('Device voice');
       backup.onerror=failed;
       synth.speak(backup);
@@ -219,7 +221,7 @@ export function setupConnections(api, run, submit) {
     label.textContent='Browser voice';
     voiceSelect=document.createElement('select');
     voiceSelect.id='dave-voice';
-    for(const [value,title] of [['default','Device default'],['male','Male · Young adult'],['female','Female · Young adult']]){
+    for(const [value,title] of [['default','Device default'],['male','Male · Soft young adult'],['female','Female · Soft young adult']]){
       const option=document.createElement('option');
       option.value=value;option.textContent=title;voiceSelect.append(option);
     }
@@ -240,7 +242,7 @@ export function setupConnections(api, run, submit) {
       const name=style==='default'?'Device default':preferredVoice()?.name||'Adjusted device voice';
       info.textContent='Playing '+name+'…';
       const failed=()=>{if(!call)info.textContent='Audio playback failed. Check site sound permissions or open Dave in Chrome.';};
-      speak('Hey, I’m Dave. What would you like to get done today?',fallback=>{if(!call)info.textContent='Preview finished · '+(typeof fallback==='string'?fallback:name);},failed);
+      speak('Hi, I’m Dave. Take your time. How can I help today?',fallback=>{if(!call)info.textContent='Preview finished · '+(typeof fallback==='string'?fallback:name);},failed);
     };
   }
   function browserVoice(signal) {
