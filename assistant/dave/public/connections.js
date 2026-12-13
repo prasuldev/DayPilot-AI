@@ -19,9 +19,22 @@ export function setupConnections(api, run, submit) {
     el('action-review').close();
     if (action) await action();
   });
-  let useBrowser=false;
+  let useBrowser=false, aiReady=false, style='default';
+  const voiceKey=()=> 'dave.voice.'+el('account').textContent;
+  function chooseVoice(reply){
+    const names=style==='male'?/\b(male|daniel|alex|fred|david|tom|aaron|arthur|james|ryan|rishi|oliver|guy)\b/i:/\b(female|samantha|karen|moira|zira|victoria|ava|susan|kate|sonia|jenny|fiona)\b/i;
+    if(style==='default')return;
+    const voices=window.speechSynthesis?.getVoices?.()||[];
+    const voice=voices.find(v=>/^en/i.test(v.lang)&&names.test(v.name));
+    if(voice){reply.voice=voice;reply.lang=voice.lang;}
+    else reply.pitch=style==='male'?0.78:1.22;
+  }
+  document.addEventListener?.('dave-voice',event=>chooseVoice(event.detail));
   async function load() {
     const s = await api('/integrations/status');
+    aiReady=!!s.available.ai;
+    try{style=localStorage.getItem(voiceKey())||'default';}catch{}
+    if(voiceSelect)voiceSelect.value=style;
     useBrowser=!s.available.voice || !s.email_verified;
     if(!call && useBrowser && !el('call-status').textContent) el('call-status').textContent='Browser voice · Speech may be processed by your browser provider. Try “Read my tasks” or “Remind me to stretch in 10 minutes”.';
     el('connection-status').textContent = `Email ${s.email_verified ? 'verified' : 'not verified'} · Mobile ${s.phone_verified ? 'verified' : 'not verified'} · Google ${s.google_connected ? 'connected' : 'not connected'}. Available: ${Object.entries(s.available).filter(([,v]) => v).map(([k]) => k).join(', ') || 'No external providers connected yet'}.`;
@@ -172,19 +185,40 @@ export function setupConnections(api, run, submit) {
     synth.resume();
     const reply=new window.SpeechSynthesisUtterance(text);
     reply.lang='en-US';
+    chooseVoice(reply);
     reply.onend=done;
     reply.onerror=failed;
     synth.speak(reply);
   }
+  let voiceSelect;
   if(document.createElement){
     const test=document.createElement('button');
     test.type='button';
     test.className='subtle';
     test.textContent='Test speaker';
-    el('call-status').after(test);
+    const settings=el('logout');
+    const label=document.createElement('label');
+    label.textContent='Browser voice';
+    voiceSelect=document.createElement('select');
+    voiceSelect.id='dave-voice';
+    for(const [value,title] of [['default','Device default'],['male','Male'],['female','Female']]){
+      const option=document.createElement('option');
+      option.value=value;option.textContent=title;voiceSelect.append(option);
+    }
+    label.append(voiceSelect);
+    const info=document.createElement('small');
+    info.textContent='Uses installed English voices, or adjusts pitch when a matching voice is unavailable.';
+    info.setAttribute('role','status');
+    test.textContent='Preview voice';
+    settings.before(label,test,info);
+    voiceSelect.onchange=()=>{
+      style=voiceSelect.value;
+      try{localStorage.setItem(voiceKey(),style);info.textContent='Saved on this device.';}
+      catch{info.textContent='Voice preference applies to this session.';}
+    };
     test.onclick=()=>{
       if(call)stopVoice();
-      const info=el('call-status');
+
       info.textContent='Playing speaker test…';
       const failed=()=>{if(!call)info.textContent='Audio playback failed. Check site sound permissions or open Dave in Chrome.';};
       speak('Hi, this is Dave. Can you hear me?',()=>{if(!call)info.textContent='Speaker test finished. Tap Talk to Dave and say “Read my tasks”.';},failed);
@@ -264,7 +298,26 @@ export function setupConnections(api, run, submit) {
         if(/what time is it|current time|time now/i.test(query))return say(new Date().toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}));
         if(/what day is it|today.s date/i.test(query))return say(new Date().toLocaleDateString('en-US',{dateStyle:'full'}));
         const action=command(words);
-        if(!action)return say('Browser voice supports tasks, reminders and plans. Try read my tasks, add task buy milk, or remind me to stretch in 10 minutes.');
+        if(!action){
+          clearTimeout(timeout);
+          timeout=setTimeout(()=>finish('Question timed out. Please retry.'),60000);
+          status.textContent='Thinking…';
+          const fields=el('question').elements;
+          if(aiReady){
+            const result=await api('/intelligence/ask','POST',{message:words,search_web:fields.search.checked,include_saved_memory:fields.memory.checked},signal);
+            return say(result.answer);
+          }
+          const model=window.LanguageModel;
+          if(!fields.search.checked && !fields.memory.checked && model?.availability && await model.availability()==='available'){
+            if(signal.aborted)return;
+            const session=await model.create({signal});
+            try{return say(await session.prompt('Give a short spoken answer in English. '+words,{signal}));}
+            finally{session.destroy();}
+          }
+          if(signal.aborted)return;
+          if(!el('prompt').value)el('prompt').value=words;
+          return say('General AI is unavailable here. Connect an AI provider to answer this question.');
+        }
         if(action.path){
           stopVoice();
           review('Save this '+(action.path==='/tasks'?'task':'reminder')+'?', action.label,async()=>{
@@ -382,7 +435,7 @@ export function setupConnections(api, run, submit) {
     }
   }
   function stop() {
-    useBrowser=false; stopVoice(); alarmed.clear(); pendingAction=null; pendingCancel=null;
+    useBrowser=false; aiReady=false; style='default'; stopVoice(); alarmed.clear(); pendingAction=null; pendingCancel=null;
     el('action-review').close();
     inboxVersion++;
     for(const item of document.querySelectorAll('.connections details')) item.open=false;
