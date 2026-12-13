@@ -201,8 +201,24 @@ export function setupConnections(api, run, submit) {
     button.textContent='Stop listening';
     button.setAttribute('aria-pressed','true');
     el('dictate').disabled=true;
-    let heard=false;
+    let heard=false, retries=0, retryTimer, silent=false;
+    function listen(){
+      if(signal.aborted)return;
+      silent=false;
+      try { mic.start(); }
+      catch(error){finish('Could not start speech recognition. '+error.message);}
+    }
+    function retry(){
+      if(heard||signal.aborted||retryTimer)return;
+      if(retries>=2){
+        finish('No speech received. Check microphone access. If this is an in-app browser, open Dave directly in Chrome and try again.');
+        return;
+      }
+      status.textContent='No speech yet. Restarting microphone…';
+      retryTimer=setTimeout(()=>{retryTimer=null;listen();},500*++retries);
+    }
     signal.addEventListener('abort',()=>{
+      clearTimeout(retryTimer);
       mic.onstart=null;
       mic.onresult=mic.onerror=mic.onend=null;
       try{mic.abort();}catch{}
@@ -213,6 +229,7 @@ export function setupConnections(api, run, submit) {
       if(signal.aborted)return;
       stopVoice();
       status.textContent=message;
+      if(!heard)button.textContent='Retry microphone';
     }
     function say(message){
       if(signal.aborted)return;
@@ -221,14 +238,17 @@ export function setupConnections(api, run, submit) {
       speak(message,()=>finish(message),()=>finish(message+' · Audio unavailable. Try Test speaker.'));
     }
     mic.onstart=()=>{status.textContent='Listening… Say “Read my tasks” or “What time is it?”';};
-    mic.onerror=e=>finish(({
+    mic.onerror=e=>{
+      if(e.error==='no-speech'){silent=true;retry();return;}
+      finish(({
       'not-allowed':'Microphone blocked. Allow microphone access for Dave or open the site in Chrome.',
       'service-not-allowed':'Speech recognition is blocked in this browser. Try Chrome.',
       'audio-capture':'No microphone available. Check the input device and microphone permissions.',
       'network':'Browser speech service cannot connect. Try opening Dave directly in Chrome.',
       'no-speech':'No speech detected. Check your microphone and try again.'
     })[e.error]||'Speech recognition stopped: '+e.error);
-    mic.onend=()=>{if(!heard)finish('No speech detected. Tap Talk to Dave and try again.');};
+    };
+    mic.onend=()=>{if(!silent)retry();};
     mic.onresult=async event=>{
       if(heard||signal.aborted)return;
       const result=event.results[event.resultIndex??0];
@@ -236,6 +256,7 @@ export function setupConnections(api, run, submit) {
       status.textContent='Heard “'+words+'”';
       if(result.isFinal===false)return;
       heard=true;
+      clearTimeout(retryTimer);
       mic.onerror=null;
       try{
         const query=words.replace(/[.!?]+$/,'');
@@ -264,8 +285,8 @@ export function setupConnections(api, run, submit) {
       }catch(error){finish(error.message);}
     };
     status.textContent='Starting microphone… Allow access if prompted.';
-    mic.start();
     timeout=setTimeout(()=>finish('Voice timed out. Check microphone permissions or try Chrome.'),30000);
+    listen();
   }
   let call;
   const mute = el('voice-mute');
@@ -290,7 +311,7 @@ export function setupConnections(api, run, submit) {
     el('call-status').textContent='';
   }
   el('voice-call').onclick=run(async()=>{
-    if(call) { stopVoice(); return; }
+    if(call) { stopVoice(); el('call-status').textContent='Microphone stopped.'; return; }
     const attempt = call = new AbortController();
     const {signal} = attempt;
     el('voice-call').textContent='Cancel call';
@@ -343,7 +364,7 @@ export function setupConnections(api, run, submit) {
       el('voice-call').textContent='End voice call';
       el('voice-call').setAttribute('aria-pressed','true');
       timeout=setTimeout(stopVoice,10*60*1000);
-    } catch(error) {if(signal.aborted) return; stopVoice();el('call-status').textContent=error.message;throw error;}
+    } catch(error) {if(signal.aborted) return; stopVoice();el('call-status').textContent=error.message;el('voice-call').textContent='Retry microphone';throw error;}
   });
   el('enable-alarms').onclick=run(async()=>{
     if(!audioContext) audioContext=new AudioContext();
