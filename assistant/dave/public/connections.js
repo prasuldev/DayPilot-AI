@@ -212,9 +212,9 @@ export function setupConnections(api, run, submit) {
         if(voice){
           reply.voice=voice;
           reply.voiceURI=voice.voiceURI;
-          reply.pitch=preset==='male'?0.45:1.04;
-          reply.rate=preset==='male'?1.01:0.94;
-          reply.volume=0.80;
+          reply.pitch=preset==='male'?0.84:1.04;
+          reply.rate=preset==='male'?0.95:0.94;
+          reply.volume=preset==='male'?0.65:0.80;
         }
         reply.onend=()=>{if(playback===id)done(voice.name);};
         reply.onerror=event=>{
