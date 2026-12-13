@@ -19,7 +19,7 @@ export function setupConnections(api, run, submit) {
     el('action-review').close();
     if (action) await action();
   });
-  let useBrowser=false, aiReady=false, style='default';
+  let useBrowser=false, aiReady=false, style='male';
   const assistantName=()=>style==='female'?'Andria':'Dave';
   function updateVoiceButton(){
     if(!call)el('voice-call').textContent='Talk to '+assistantName();
@@ -27,8 +27,8 @@ export function setupConnections(api, run, submit) {
   const voiceKey=()=> 'dave.voice.'+el('account').textContent;
   function matchingVoices(){
     const order=style==='male'
-      ? ['daniel','aaron','ryan','oliver','arthur','alex','andrew','brian','guy','male','rishi','david','tom','james','lee','evan','nathan']
-      : ['ava','emma','aria','jenny','zoe','samantha','female','sonia','kate','karen','moira','zira','victoria','susan','fiona'];
+      ? ['rishi','aaron','daniel','reed','ryan','oliver','arthur','alex','andrew','brian','guy','male','david','tom','james','lee','evan','nathan']
+      : ['samantha','ava','emma','aria','jenny','zoe','female','sonia','kate','karen','moira','zira','victoria','susan','fiona'];
     const voices=(window.speechSynthesis?.getVoices?.()||[]).filter(v=>/^en/i.test(v.lang));
     const matches=[];
     for(const name of order){
@@ -47,7 +47,7 @@ export function setupConnections(api, run, submit) {
   async function load() {
     const s = await api('/integrations/status');
     aiReady=!!s.available.ai;
-    try{style=localStorage.getItem(voiceKey())||'default';}catch{}
+    try{style=localStorage.getItem(voiceKey())==='female'?'female':'male';}catch{}
     if(voiceSelect)voiceSelect.value=style;
     updateVoiceButton();
     useBrowser=!s.available.voice || !s.email_verified;
@@ -202,7 +202,7 @@ export function setupConnections(api, run, submit) {
     synth.resume();
     const start=()=>{
       if(playback!==id||preset!==style)return;
-      const voices=preset==='default'?[null]:matchingVoices();
+      const voices=matchingVoices();
       function play(index){
         if(playback!==id||preset!==style)return;
         if(index>=voices.length){failed();return;}
@@ -211,11 +211,11 @@ export function setupConnections(api, run, submit) {
         reply.lang=voice?.lang||'en-US';
         if(voice){
           reply.voice=voice;
-          reply.pitch=preset==='male'?0.96:1.04;
+          reply.pitch=preset==='male'?0.88:1.04;
           reply.rate=0.94;
           reply.volume=0.80;
         }
-        reply.onend=()=>{if(playback===id)done(voice?.name||'Device default');};
+        reply.onend=()=>{if(playback===id)done(voice.name);};
         reply.onerror=event=>{
           if(!['canceled','interrupted'].includes(event?.error))play(index+1);
         };
@@ -223,7 +223,7 @@ export function setupConnections(api, run, submit) {
       }
       play(0);
     };
-    if(preset!=='default'&&!matchingVoices().length)setTimeout(start,1200);
+    if(!matchingVoices().length)setTimeout(start,1200);
     else start();
   }
   let voiceSelect;
@@ -237,7 +237,7 @@ export function setupConnections(api, run, submit) {
     label.textContent='Browser voice';
     voiceSelect=document.createElement('select');
     voiceSelect.id='dave-voice';
-    for(const [value,title] of [['default','Device default'],['male','Dave · Male'],['female','Andria · Female']]){
+    for(const [value,title] of [['male','Dave · Male'],['female','Andria · Female']]){
       const option=document.createElement('option');
       option.value=value;option.textContent=title;voiceSelect.append(option);
     }
@@ -253,13 +253,13 @@ export function setupConnections(api, run, submit) {
       window.speechSynthesis?.cancel();
       style=voiceSelect.value;
       updateVoiceButton();
-      try{localStorage.setItem(voiceKey(),style);info.textContent='Saved on this device.';}
+      try{localStorage.setItem(voiceKey(),style);info.textContent=assistantName()+' · '+(matchingVoices()[0]?.name||'Preview to check availability');}
       catch{info.textContent='Voice preference applies to this session.';}
     };
     test.onclick=()=>{
       if(call)stopVoice();
 
-      const name=style==='default'?'Device default':matchingVoices()[0]?.name||'Loading voices';
+      const name=matchingVoices()[0]?.name||'Loading voices';
       info.textContent='Playing '+name+'…';
       const failed=()=>{if(!call)info.textContent='No matching voice could play. Check site sound permissions and installed English voices.';};
       speak('Hi, I’m '+assistantName()+'. Take your time. How can I help today?',fallback=>{if(!call)info.textContent='Preview finished · '+(typeof fallback==='string'?fallback:name);},failed);
@@ -477,7 +477,7 @@ export function setupConnections(api, run, submit) {
     }
   }
   function stop() {
-    useBrowser=false; aiReady=false; style='default'; stopVoice(); alarmed.clear(); pendingAction=null; pendingCancel=null;
+    useBrowser=false; aiReady=false; style='male'; stopVoice(); alarmed.clear(); pendingAction=null; pendingCancel=null;
     el('action-review').close();
     inboxVersion++;
     for(const item of document.querySelectorAll('.connections details')) item.open=false;
