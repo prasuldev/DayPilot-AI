@@ -21,25 +21,25 @@ export function setupConnections(api, run, submit) {
   });
   let useBrowser=false, aiReady=false, style='default';
   const voiceKey=()=> 'dave.voice.'+el('account').textContent;
-  function preferredVoice(){
+  function matchingVoices(){
     const order=style==='male'
-      ? ['andrew','brian','ryan','guy','aaron','oliver','male','arthur','rishi','daniel','alex','david','tom','james']
+      ? ['daniel','aaron','ryan','oliver','arthur','alex','andrew','brian','guy','male','rishi','david','tom','james','lee','evan','nathan']
       : ['ava','emma','aria','jenny','zoe','samantha','female','sonia','kate','karen','moira','zira','victoria','susan','fiona'];
     const voices=(window.speechSynthesis?.getVoices?.()||[]).filter(v=>/^en/i.test(v.lang));
+    const matches=[];
     for(const name of order){
-      const match=voices.find(v=>v.localService!==false && v.name.toLowerCase().split(/[^a-z]+/).includes(name));
-      if(match)return match;
+      for(const voice of voices){
+        if(voice.localService!==false && voice.name.toLowerCase().split(/[^a-z]+/).includes(name) && !matches.includes(voice))matches.push(voice);
+      }
     }
+    return matches;
   }
-  function chooseVoice(reply){
-    if(style==='default')return;
-    const voice=preferredVoice();
-    if(voice){reply.voice=voice;reply.lang=voice.lang;}
-    reply.pitch=style==='male'?(voice?1.06:0.98):1.04;
-    reply.rate=0.94;
-    reply.volume=0.80;
-  }
-  document.addEventListener?.('dave-voice',event=>chooseVoice(event.detail));
+  document.addEventListener?.('dave-voice',event=>{
+    if(!event.cancelable)return;
+    event.preventDefault();
+    const status=el('call-status');
+    speak(event.detail.text,name=>{status.textContent='Read aloud · '+name;},()=>{status.textContent='No matching voice could play. Check Settings → Browser voice.';});
+  });
   async function load() {
     const s = await api('/integrations/status');
     aiReady=!!s.available.ai;
@@ -188,27 +188,38 @@ export function setupConnections(api, run, submit) {
       return {list:/\btask/i.test(q)?'tasks':/\breminder/i.test(q)?'reminders':'plan'};
     return null;
   }
+  let playback=0;
   function speak(text,done,failed) {
     const synth=window.speechSynthesis;
     if(!synth || !window.SpeechSynthesisUtterance){failed();return;}
+    const id=++playback, preset=style;
     synth.cancel();
     synth.resume();
-    const reply=new window.SpeechSynthesisUtterance(text);
-    reply.lang='en-US';
-    chooseVoice(reply);
-    reply.onend=done;
-    reply.onerror=event=>{
-      if(['canceled','interrupted'].includes(event.error))return;
-      const backup=new window.SpeechSynthesisUtterance(text);
-      backup.lang='en-US';
-      backup.pitch=style==='male'?0.98:style==='female'?1.04:1;
-      backup.rate=style==='default'?1:0.94;
-      backup.volume=style==='default'?1:0.80;
-      backup.onend=()=>done('Device voice');
-      backup.onerror=failed;
-      synth.speak(backup);
+    const start=()=>{
+      if(playback!==id||preset!==style)return;
+      const voices=preset==='default'?[null]:matchingVoices();
+      function play(index){
+        if(playback!==id||preset!==style)return;
+        if(index>=voices.length){failed();return;}
+        const voice=voices[index];
+        const reply=new window.SpeechSynthesisUtterance(text);
+        reply.lang=voice?.lang||'en-US';
+        if(voice){
+          reply.voice=voice;
+          reply.pitch=preset==='male'?0.96:1.04;
+          reply.rate=0.94;
+          reply.volume=0.80;
+        }
+        reply.onend=()=>{if(playback===id)done(voice?.name||'Device default');};
+        reply.onerror=event=>{
+          if(!['canceled','interrupted'].includes(event?.error))play(index+1);
+        };
+        synth.speak(reply);
+      }
+      play(0);
     };
-    synth.speak(reply);
+    if(preset!=='default'&&!matchingVoices().length)setTimeout(start,1200);
+    else start();
   }
   let voiceSelect;
   if(document.createElement){
@@ -227,11 +238,14 @@ export function setupConnections(api, run, submit) {
     }
     label.append(voiceSelect);
     const info=document.createElement('small');
-    info.textContent='Uses installed English voices, or adjusts pitch when a matching voice is unavailable.';
+    info.textContent='Uses matching English voices installed on this device.';
     info.setAttribute('role','status');
     test.textContent='Preview voice';
     settings.before(label,test,info);
     voiceSelect.onchange=()=>{
+      if(call)stopVoice();
+      playback++;
+      window.speechSynthesis?.cancel();
       style=voiceSelect.value;
       try{localStorage.setItem(voiceKey(),style);info.textContent='Saved on this device.';}
       catch{info.textContent='Voice preference applies to this session.';}
@@ -239,9 +253,9 @@ export function setupConnections(api, run, submit) {
     test.onclick=()=>{
       if(call)stopVoice();
 
-      const name=style==='default'?'Device default':preferredVoice()?.name||'Adjusted device voice';
+      const name=style==='default'?'Device default':matchingVoices()[0]?.name||'Loading voices';
       info.textContent='Playing '+name+'…';
-      const failed=()=>{if(!call)info.textContent='Audio playback failed. Check site sound permissions or open Dave in Chrome.';};
+      const failed=()=>{if(!call)info.textContent='No matching voice could play. Check site sound permissions and installed English voices.';};
       speak('Hi, I’m Dave. Take your time. How can I help today?',fallback=>{if(!call)info.textContent='Preview finished · '+(typeof fallback==='string'?fallback:name);},failed);
     };
   }
@@ -371,6 +385,7 @@ export function setupConnections(api, run, submit) {
     mute.textContent = muted ? 'Unmute' : 'Mute';
   };
   function stopVoice() {
+    playback++;
     call?.abort();
     call = null;
     mute.hidden = true;
