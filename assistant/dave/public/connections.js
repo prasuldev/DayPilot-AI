@@ -20,6 +20,10 @@ export function setupConnections(api, run, submit) {
     if (action) await action();
   });
   let useBrowser=false, aiReady=false, style='default';
+  const assistantName=()=>style==='female'?'Andria':'Dave';
+  function updateVoiceButton(){
+    if(!call)el('voice-call').textContent='Talk to '+assistantName();
+  }
   const voiceKey=()=> 'dave.voice.'+el('account').textContent;
   function matchingVoices(){
     const order=style==='male'
@@ -45,6 +49,7 @@ export function setupConnections(api, run, submit) {
     aiReady=!!s.available.ai;
     try{style=localStorage.getItem(voiceKey())||'default';}catch{}
     if(voiceSelect)voiceSelect.value=style;
+    updateVoiceButton();
     useBrowser=!s.available.voice || !s.email_verified;
     if(!call && useBrowser && !el('call-status').textContent) el('call-status').textContent='Browser voice · Speech may be processed by your browser provider. Try “Read my tasks” or “Remind me to stretch in 10 minutes”.';
     el('connection-status').textContent = `Email ${s.email_verified ? 'verified' : 'not verified'} · Mobile ${s.phone_verified ? 'verified' : 'not verified'} · Google ${s.google_connected ? 'connected' : 'not connected'}. Available: ${Object.entries(s.available).filter(([,v]) => v).map(([k]) => k).join(', ') || 'No external providers connected yet'}.`;
@@ -174,7 +179,7 @@ export function setupConnections(api, run, submit) {
   el('load-campaigns').onclick=run(campaigns);
   submit('campaign',async data=>{await api('/admin/campaigns','POST',Object.fromEntries(data));el('campaign').reset();await campaigns();});
   function command(text) {
-    const q=text.trim().replace(/[.!?]+$/, '').replace(/^(?:hey )?dave[, ]+/i,'');
+    const q=text.trim().replace(/[.!?]+$/, '').replace(/^(?:hey )?(?:dave|andria|andrea)[, ]+/i,'');
     const task=q.match(/^(?:add|create) (?:a )?task(?: called)?[ :]+(.+)$/i);
     if(task) return {path:'/tasks',body:{title:task[1],minutes:30,priority:'medium'},label:task[1]+' · 30 minutes · medium priority'};
     const reminder=q.match(/^remind me (?:to )?(.+) in (\d+) (minutes?|hours?)$/i);
@@ -232,7 +237,7 @@ export function setupConnections(api, run, submit) {
     label.textContent='Browser voice';
     voiceSelect=document.createElement('select');
     voiceSelect.id='dave-voice';
-    for(const [value,title] of [['default','Device default'],['male','Male · Soft young adult'],['female','Female · Soft young adult']]){
+    for(const [value,title] of [['default','Device default'],['male','Dave · Male'],['female','Andria · Female']]){
       const option=document.createElement('option');
       option.value=value;option.textContent=title;voiceSelect.append(option);
     }
@@ -247,6 +252,7 @@ export function setupConnections(api, run, submit) {
       playback++;
       window.speechSynthesis?.cancel();
       style=voiceSelect.value;
+      updateVoiceButton();
       try{localStorage.setItem(voiceKey(),style);info.textContent='Saved on this device.';}
       catch{info.textContent='Voice preference applies to this session.';}
     };
@@ -256,7 +262,7 @@ export function setupConnections(api, run, submit) {
       const name=style==='default'?'Device default':matchingVoices()[0]?.name||'Loading voices';
       info.textContent='Playing '+name+'…';
       const failed=()=>{if(!call)info.textContent='No matching voice could play. Check site sound permissions and installed English voices.';};
-      speak('Hi, I’m Dave. Take your time. How can I help today?',fallback=>{if(!call)info.textContent='Preview finished · '+(typeof fallback==='string'?fallback:name);},failed);
+      speak('Hi, I’m '+assistantName()+'. Take your time. How can I help today?',fallback=>{if(!call)info.textContent='Preview finished · '+(typeof fallback==='string'?fallback:name);},failed);
     };
   }
   function browserVoice(signal) {
@@ -329,7 +335,7 @@ export function setupConnections(api, run, submit) {
       mic.onerror=null;
       try{
         const query=words.replace(/[.!?]+$/,'');
-        if(/^(hi|hey|hello)( dave)?$|can you hear me/i.test(query))return say('Hi, I can hear you. Would you like me to read your tasks or reminders?');
+        if(/^(hi|hey|hello)( (?:dave|andria|andrea))?$|can you hear me/i.test(query))return say('Hi, I can hear you. Would you like me to read your tasks or reminders?');
         if(/what time is it|current time|time now/i.test(query))return say(new Date().toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}));
         if(/what day is it|today.s date/i.test(query))return say(new Date().toLocaleDateString('en-US',{dateStyle:'full'}));
         const action=command(words);
@@ -396,7 +402,7 @@ export function setupConnections(api, run, submit) {
     if(peer) { peer.onconnectionstatechange=null; peer.close(); peer=null; }
     el('voice-audio').srcObject=null;
     el('voice-call').setAttribute('aria-pressed','false');
-    el('voice-call').textContent='Talk to Dave';
+    updateVoiceButton();
     el('call-status').textContent='';
   }
   el('voice-call').onclick=run(async()=>{
