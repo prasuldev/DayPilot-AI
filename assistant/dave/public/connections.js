@@ -27,7 +27,7 @@ export function setupConnections(api, run, submit) {
   const voiceKey=()=> 'dave.voice.'+el('account').textContent;
   function matchingVoices(){
     const order=style==='male'
-      ? ['daniel','reed','aaron','rishi','ryan','oliver','arthur','alex','andrew','brian','guy','male','david','tom','james','lee','evan','nathan']
+      ? ['reed','daniel','aaron','rishi','ryan','oliver','arthur','alex','andrew','brian','guy','male','david','tom','james','lee','evan','nathan']
       : ['samantha','ava','emma','aria','jenny','zoe','female','sonia','kate','karen','moira','zira','victoria','susan','fiona'];
     const voices=(window.speechSynthesis?.getVoices?.()||[]).filter(v=>/^en/i.test(v.lang));
     const matches=[];
@@ -212,8 +212,8 @@ export function setupConnections(api, run, submit) {
         if(voice){
           reply.voice=voice;
           reply.voiceURI=voice.voiceURI;
-          reply.pitch=preset==='male'?0.66:1.04;
-          reply.rate=0.94;
+          reply.pitch=preset==='male'?0.45:1.04;
+          reply.rate=preset==='male'?1.01:0.94;
           reply.volume=0.80;
         }
         reply.onend=()=>{if(playback===id)done(voice.name);};
