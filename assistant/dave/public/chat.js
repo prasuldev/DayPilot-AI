@@ -107,7 +107,7 @@ export function setupChat(api, run) {
             window.speechSynthesis.cancel();
           } else {
             const speech = new SpeechSynthesisUtterance(body);
-            document.dispatchEvent(new CustomEvent("dave-voice", {detail: speech}));
+            if (!document.dispatchEvent(new CustomEvent("dave-voice", {detail: speech, cancelable: true}))) return;
             window.speechSynthesis.speak(speech);
           }
         });
