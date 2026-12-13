@@ -21,6 +21,7 @@ export function setupConnections(api, run, submit) {
   });
   async function load() {
     const s = await api('/integrations/status');
+    if(!call && (!s.available.voice || !s.email_verified)) el('call-status').textContent='Browser voice · Speech may be processed by your browser provider. Try “Read my tasks” or “Remind me to stretch in 10 minutes”.';
     el('connection-status').textContent = `Email ${s.email_verified ? 'verified' : 'not verified'} · Mobile ${s.phone_verified ? 'verified' : 'not verified'} · Google ${s.google_connected ? 'connected' : 'not connected'}. Available: ${Object.entries(s.available).filter(([,v]) => v).map(([k]) => k).join(', ') || 'No external providers connected yet'}.`;
     el('google-tools').hidden = !s.google_connected;
     el('connect-google').hidden = s.google_connected || !s.email_verified || !s.available.google;
@@ -68,12 +69,12 @@ export function setupConnections(api, run, submit) {
     if(event.target.open) await refreshReception();
   }));
   const emailForm = el('email-verify');
-  const emailInput = emailForm.elements.namedItem('code');
-  const feedback = document.createElement('small');
+
+  const feedback = document.createElement?.('small') ?? el('notice');
   feedback.setAttribute('role','status');
   feedback.textContent = 'Use the latest 8-digit code within 10 minutes. A new code replaces the previous one.';
   feedback.hidden = true;
-  emailForm.before(feedback);
+  emailForm.before?.(feedback);
   const sendCode = el('email-code');
   sendCode.onclick = run(async () => {
     sendCode.disabled = true;
@@ -81,14 +82,17 @@ export function setupConnections(api, run, submit) {
       await api('/verify/email/start','POST');
       emailForm.reset();
       feedback.textContent = 'Code sent. Check Gmail Updates or Spam. Only the newest code works for 10 minutes.';
-      emailInput.focus();
-    } finally { sendCode.disabled = false; }
+      emailForm.elements.namedItem('code').focus();
+    } catch(error) {
+      if(error.status!==429) throw error;
+      feedback.textContent='Hourly email limit reached. Request one new code after '+new Date((Math.floor(Date.now()/3600000)+1)*3600000).toLocaleTimeString()+'.';
+    } finally { setTimeout(()=>{sendCode.disabled=false;},30000); }
   });
   submit('email-verify', async data => {
     const code = String(data.get('code') ?? '').replace(/[\s\u200b-\u200f\ufeff-]/g,'');
     if (!/^[0-9]{8}$/.test(code)) {
       feedback.textContent = 'Enter all 8 digits from the newest email, including any leading zeros.';
-      emailInput.focus();
+      emailForm.elements.namedItem('code').focus();
       return;
     }
     try {
@@ -144,6 +148,83 @@ export function setupConnections(api, run, submit) {
   }
   el('load-campaigns').onclick=run(campaigns);
   submit('campaign',async data=>{await api('/admin/campaigns','POST',Object.fromEntries(data));el('campaign').reset();await campaigns();});
+  function command(text) {
+    const q=text.trim().replace(/[.!?]+$/, '').replace(/^(?:hey )?dave[, ]+/i,'');
+    const task=q.match(/^(?:add|create) (?:a )?task(?: called)?[ :]+(.+)$/i);
+    if(task) return {path:'/tasks',body:{title:task[1],minutes:30,priority:'medium'},label:task[1]+' · 30 minutes · medium priority'};
+    const reminder=q.match(/^remind me (?:to )?(.+) in (\d+) (minutes?|hours?)$/i);
+    if(reminder){
+      const minutes=Number(reminder[2])*(/^hour/i.test(reminder[3])?60:1);
+      if(minutes<1||minutes>525600) return null;
+      const due=new Date(Date.now()+minutes*60000);
+      return {path:'/reminders',body:{title:reminder[1],due_at:due.toISOString()},label:reminder[1]+' · '+due.toLocaleString()};
+    }
+    if(/\b(tasks?|reminders?|plan|schedule)\b/i.test(q) && /^(read|show|list|what|tell|my )/i.test(q))
+      return {list:/\btask/i.test(q)?'tasks':/\breminder/i.test(q)?'reminders':'plan'};
+    return null;
+  }
+  function browserVoice(signal) {
+    const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
+    const status=el('call-status'), button=el('voice-call');
+    if(!Recognition) throw new Error('Browser speech recognition unavailable. Open Dave in Chrome or Safari and allow microphone access.');
+    const mic=new Recognition();
+    mic.lang='en-US';
+    button.textContent='Stop listening';
+    button.setAttribute('aria-pressed','true');
+    el('dictate').disabled=true;
+    let heard=false;
+    signal.addEventListener('abort',()=>{
+      mic.onresult=mic.onerror=mic.onend=null;
+      mic.abort();
+      window.speechSynthesis?.cancel();
+      el('dictate').disabled=false;
+    },{once:true});
+    function finish(message){
+      if(signal.aborted)return;
+      stopVoice();
+      status.textContent=message;
+    }
+    function say(message){
+      if(signal.aborted)return;
+      status.textContent=message;
+      if(!window.speechSynthesis||!window.SpeechSynthesisUtterance){finish(message);return;}
+      button.textContent='Stop reading';
+      const speech=new SpeechSynthesisUtterance(message);
+      speech.onend=speech.onerror=()=>finish(message);
+      window.speechSynthesis.speak(speech);
+    }
+    mic.onerror=e=>finish(e.error==='not-allowed'?'Allow microphone access in your browser and try again.':'Speech recognition failed ('+e.error+'). Tap Talk to Dave to retry.');
+    mic.onend=()=>{if(!heard)finish('No speech detected. Tap Talk to Dave and try again.');};
+    mic.onresult=async event=>{
+      if(heard||signal.aborted)return;
+      heard=true;
+      mic.onerror=null;
+      try{
+        const action=command(event.results[0][0].transcript);
+        if(!action)return say('Browser voice supports tasks, reminders and plans. Try read my tasks, add task buy milk, or remind me to stretch in 10 minutes.');
+        if(action.path){
+          stopVoice();
+          review('Save this '+(action.path==='/tasks'?'task':'reminder')+'?', action.label,async()=>{
+            await api(action.path,'POST',action.body);
+            document.dispatchEvent(new Event('refresh-tools'));
+            el('notice').textContent='Saved.';
+          });
+          return;
+        }
+        status.textContent='Reading your workspace…';
+        const data=await api('/workspace','GET',undefined,signal);
+        if(signal.aborted)return;
+        const fmt=t=>new Date(t).toLocaleString();
+        const rows=action.list==='tasks'?data.tasks.filter(t=>t.status==='pending').map(t=>t.title):
+          action.list==='plan'?(data.plans[0]?.slots??[]).map(t=>t.title+' at '+fmt(t.start)):
+          data.reminders.filter(t=>!t.acknowledged).map(t=>t.title+' at '+fmt(t.due_at));
+        say(rows.length?rows.slice(0,5).join('. ').slice(0,450):'No entries in your '+action.list+'.');
+      }catch(error){finish(error.message);}
+    };
+    status.textContent='Listening via browser speech service. Try “Read my tasks” or “Add task buy milk”.';
+    mic.start();
+    timeout=setTimeout(()=>finish('Voice stopped.'),90000);
+  }
   let call;
   const mute = el('voice-mute');
   mute.onclick = () => {
@@ -175,8 +256,7 @@ export function setupConnections(api, run, submit) {
     try {
     const status=await api('/integrations/status','GET',undefined,signal);
     if(signal.aborted) return;
-    if(!status.available.voice) throw new Error('Voice calls are unavailable until the AI provider is connected.');
-    if(!status.email_verified) throw new Error('Verify your email under Reminders to start a voice call.');
+    if(!status.available.voice || !status.email_verified) return browserVoice(signal);
 
       if(!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) throw new Error('Voice needs a supported browser on HTTPS.');
       const input=await navigator.mediaDevices.getUserMedia({audio:true});
