@@ -25,9 +25,10 @@ export function setupConnections(api, run, submit) {
     if(!call)el('voice-call').textContent='Talk to '+assistantName();
   }
   const voiceKey=()=> 'dave.voice.'+el('account').textContent;
+  let tone='aman',toneSelect;
   function matchingVoices(){
     const order=style==='male'
-      ? ['reed','daniel','aaron','rishi','ryan','oliver','arthur','alex','andrew','brian','guy','male','david','tom','james','lee','evan','nathan']
+      ? [tone,'aman','eddy','reed','daniel','aaron','rishi','ryan','oliver','arthur','alex','andrew','brian','guy','male','david','tom','james','lee','evan','nathan']
       : ['samantha','ava','emma','aria','jenny','zoe','female','sonia','kate','karen','moira','zira','victoria','susan','fiona'];
     const voices=(window.speechSynthesis?.getVoices?.()||[]).filter(v=>/^en/i.test(v.lang));
     const matches=[];
@@ -48,7 +49,14 @@ export function setupConnections(api, run, submit) {
     const s = await api('/integrations/status');
     aiReady=!!s.available.ai;
     try{style=localStorage.getItem(voiceKey())==='female'?'female':'male';}catch{}
-    if(voiceSelect)voiceSelect.value=style;
+    if(voiceSelect){
+      voiceSelect.value=style;
+      tone='aman';
+      try{tone=localStorage.getItem(voiceKey()+'.tone')||'aman';}catch{}
+      if(!['aman','eddy','reed'].includes(tone))tone='aman';
+      toneSelect.value=tone;
+      toneSelect.parentElement && (toneSelect.parentElement.hidden=style!=='male');
+    }
     updateVoiceButton();
     useBrowser=!s.available.voice || !s.email_verified;
     if(!call && useBrowser && !el('call-status').textContent) el('call-status').textContent='Browser voice · Speech may be processed by your browser provider. Try “Read my tasks” or “Remind me to stretch in 10 minutes”.';
@@ -212,8 +220,8 @@ export function setupConnections(api, run, submit) {
         if(voice){
           reply.voice=voice;
           reply.voiceURI=voice.voiceURI;
-          reply.pitch=preset==='male'?0.84:1.04;
-          reply.rate=preset==='male'?0.95:0.94;
+          reply.pitch=preset==='male'?0.91:1.04;
+          reply.rate=preset==='male'?0.92:0.94;
           reply.volume=preset==='male'?0.65:0.80;
         }
         reply.onend=()=>{if(playback===id)done(voice.name);};
@@ -247,12 +255,28 @@ export function setupConnections(api, run, submit) {
     info.textContent='Uses matching English voices installed on this device.';
     info.setAttribute('role','status');
     test.textContent='Preview voice';
-    settings.before(label,test,info);
+    const toneLabel=document.createElement('label');
+    toneLabel.textContent='Dave’s preferred voice';
+    toneSelect=document.createElement('select');
+    for(const value of ['aman','eddy','reed']){
+      const option=document.createElement('option');
+      option.value=value;
+      option.textContent=value[0].toUpperCase()+value.slice(1);
+      toneSelect.append(option);
+    }
+    toneLabel.append(toneSelect);
+    settings.before(label,toneLabel,test,info);
+    toneSelect.onchange=()=>{
+      tone=toneSelect.value;
+      try{localStorage.setItem(voiceKey()+'.tone',tone);}catch{}
+      test.click();
+    };
     voiceSelect.onchange=()=>{
       if(call)stopVoice();
       playback++;
       window.speechSynthesis?.cancel();
       style=voiceSelect.value;
+      toneLabel.hidden=style!=='male';
       updateVoiceButton();
       try{localStorage.setItem(voiceKey(),style);info.textContent=assistantName()+' · '+(matchingVoices()[0]?.name||'Preview to check availability');}
       catch{info.textContent='Voice preference applies to this session.';}
