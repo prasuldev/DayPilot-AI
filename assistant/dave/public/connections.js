@@ -27,7 +27,7 @@ export function setupConnections(api, run, submit) {
       : ['ava','emma','aria','jenny','zoe','samantha','female','sonia','kate','karen','moira','zira','victoria','susan','fiona'];
     const voices=(window.speechSynthesis?.getVoices?.()||[]).filter(v=>/^en/i.test(v.lang));
     for(const name of order){
-      const match=voices.find(v=>v.name.toLowerCase().split(/[^a-z]+/).includes(name));
+      const match=voices.find(v=>v.localService!==false && v.name.toLowerCase().split(/[^a-z]+/).includes(name));
       if(match)return match;
     }
   }
@@ -196,7 +196,16 @@ export function setupConnections(api, run, submit) {
     reply.lang='en-US';
     chooseVoice(reply);
     reply.onend=done;
-    reply.onerror=failed;
+    reply.onerror=event=>{
+      if(['canceled','interrupted'].includes(event.error))return;
+      const backup=new window.SpeechSynthesisUtterance(text);
+      backup.lang='en-US';
+      backup.pitch=style==='male'?0.98:style==='female'?1.10:1;
+      backup.rate=1.06;
+      backup.onend=()=>done('Device voice');
+      backup.onerror=failed;
+      synth.speak(backup);
+    };
     synth.speak(reply);
   }
   let voiceSelect;
@@ -231,7 +240,7 @@ export function setupConnections(api, run, submit) {
       const name=style==='default'?'Device default':preferredVoice()?.name||'Adjusted device voice';
       info.textContent='Playing '+name+'…';
       const failed=()=>{if(!call)info.textContent='Audio playback failed. Check site sound permissions or open Dave in Chrome.';};
-      speak('Hey, I’m Dave. What would you like to get done today?',()=>{if(!call)info.textContent='Preview finished · '+name;},failed);
+      speak('Hey, I’m Dave. What would you like to get done today?',fallback=>{if(!call)info.textContent='Preview finished · '+(typeof fallback==='string'?fallback:name);},failed);
     };
   }
   function browserVoice(signal) {
