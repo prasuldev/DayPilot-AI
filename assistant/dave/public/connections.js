@@ -21,13 +21,22 @@ export function setupConnections(api, run, submit) {
   });
   let useBrowser=false, aiReady=false, style='default';
   const voiceKey=()=> 'dave.voice.'+el('account').textContent;
+  function preferredVoice(){
+    const order=style==='male'
+      ? ['andrew','brian','ryan','guy','aaron','oliver','male','arthur','rishi','daniel','alex','david','tom','james']
+      : ['ava','emma','aria','jenny','zoe','samantha','female','sonia','kate','karen','moira','zira','victoria','susan','fiona'];
+    const voices=(window.speechSynthesis?.getVoices?.()||[]).filter(v=>/^en/i.test(v.lang));
+    for(const name of order){
+      const match=voices.find(v=>v.name.toLowerCase().split(/[^a-z]+/).includes(name));
+      if(match)return match;
+    }
+  }
   function chooseVoice(reply){
-    const names=style==='male'?/\b(male|daniel|alex|fred|david|tom|aaron|arthur|james|ryan|rishi|oliver|guy)\b/i:/\b(female|samantha|karen|moira|zira|victoria|ava|susan|kate|sonia|jenny|fiona)\b/i;
     if(style==='default')return;
-    const voices=window.speechSynthesis?.getVoices?.()||[];
-    const voice=voices.find(v=>/^en/i.test(v.lang)&&names.test(v.name));
+    const voice=preferredVoice();
     if(voice){reply.voice=voice;reply.lang=voice.lang;}
-    else reply.pitch=style==='male'?0.78:1.22;
+    reply.pitch=style==='male'?(voice?1.13:0.98):1.10;
+    reply.rate=1.06;
   }
   document.addEventListener?.('dave-voice',event=>chooseVoice(event.detail));
   async function load() {
@@ -201,7 +210,7 @@ export function setupConnections(api, run, submit) {
     label.textContent='Browser voice';
     voiceSelect=document.createElement('select');
     voiceSelect.id='dave-voice';
-    for(const [value,title] of [['default','Device default'],['male','Male'],['female','Female']]){
+    for(const [value,title] of [['default','Device default'],['male','Male · Young adult'],['female','Female · Young adult']]){
       const option=document.createElement('option');
       option.value=value;option.textContent=title;voiceSelect.append(option);
     }
@@ -219,9 +228,10 @@ export function setupConnections(api, run, submit) {
     test.onclick=()=>{
       if(call)stopVoice();
 
-      info.textContent='Playing speaker test…';
+      const name=style==='default'?'Device default':preferredVoice()?.name||'Adjusted device voice';
+      info.textContent='Playing '+name+'…';
       const failed=()=>{if(!call)info.textContent='Audio playback failed. Check site sound permissions or open Dave in Chrome.';};
-      speak('Hi, this is Dave. Can you hear me?',()=>{if(!call)info.textContent='Speaker test finished. Tap Talk to Dave and say “Read my tasks”.';},failed);
+      speak('Hey, I’m Dave. What would you like to get done today?',()=>{if(!call)info.textContent='Preview finished · '+name;},failed);
     };
   }
   function browserVoice(signal) {
