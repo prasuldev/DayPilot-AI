@@ -19,9 +19,11 @@ export function setupConnections(api, run, submit) {
     el('action-review').close();
     if (action) await action();
   });
+  let useBrowser=false;
   async function load() {
     const s = await api('/integrations/status');
-    if(!call && (!s.available.voice || !s.email_verified)) el('call-status').textContent='Browser voice · Speech may be processed by your browser provider. Try “Read my tasks” or “Remind me to stretch in 10 minutes”.';
+    useBrowser=!s.available.voice || !s.email_verified;
+    if(!call && useBrowser && !el('call-status').textContent) el('call-status').textContent='Browser voice · Speech may be processed by your browser provider. Try “Read my tasks” or “Remind me to stretch in 10 minutes”.';
     el('connection-status').textContent = `Email ${s.email_verified ? 'verified' : 'not verified'} · Mobile ${s.phone_verified ? 'verified' : 'not verified'} · Google ${s.google_connected ? 'connected' : 'not connected'}. Available: ${Object.entries(s.available).filter(([,v]) => v).map(([k]) => k).join(', ') || 'No external providers connected yet'}.`;
     el('google-tools').hidden = !s.google_connected;
     el('connect-google').hidden = s.google_connected || !s.email_verified || !s.available.google;
@@ -163,19 +165,47 @@ export function setupConnections(api, run, submit) {
       return {list:/\btask/i.test(q)?'tasks':/\breminder/i.test(q)?'reminders':'plan'};
     return null;
   }
+  function speak(text,done,failed) {
+    const synth=window.speechSynthesis;
+    if(!synth || !window.SpeechSynthesisUtterance){failed();return;}
+    synth.cancel();
+    synth.resume();
+    const reply=new window.SpeechSynthesisUtterance(text);
+    reply.lang='en-US';
+    reply.onend=done;
+    reply.onerror=failed;
+    synth.speak(reply);
+  }
+  if(document.createElement){
+    const test=document.createElement('button');
+    test.type='button';
+    test.className='subtle';
+    test.textContent='Test speaker';
+    el('call-status').after(test);
+    test.onclick=()=>{
+      if(call)stopVoice();
+      const info=el('call-status');
+      info.textContent='Playing speaker test…';
+      const failed=()=>{if(!call)info.textContent='Audio playback failed. Check site sound permissions or open Dave in Chrome.';};
+      speak('Hi, this is Dave. Can you hear me?',()=>{if(!call)info.textContent='Speaker test finished. Tap Talk to Dave and say “Read my tasks”.';},failed);
+    };
+  }
   function browserVoice(signal) {
     const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
     const status=el('call-status'), button=el('voice-call');
     if(!Recognition) throw new Error('Browser speech recognition unavailable. Open Dave in Chrome or Safari and allow microphone access.');
     const mic=new Recognition();
+    window.speechSynthesis?.cancel();
+    mic.interimResults=true;
     mic.lang='en-US';
     button.textContent='Stop listening';
     button.setAttribute('aria-pressed','true');
     el('dictate').disabled=true;
     let heard=false;
     signal.addEventListener('abort',()=>{
+      mic.onstart=null;
       mic.onresult=mic.onerror=mic.onend=null;
-      mic.abort();
+      try{mic.abort();}catch{}
       window.speechSynthesis?.cancel();
       el('dictate').disabled=false;
     },{once:true});
@@ -187,20 +217,32 @@ export function setupConnections(api, run, submit) {
     function say(message){
       if(signal.aborted)return;
       status.textContent=message;
-      if(!window.speechSynthesis||!window.SpeechSynthesisUtterance){finish(message);return;}
       button.textContent='Stop reading';
-      const speech=new SpeechSynthesisUtterance(message);
-      speech.onend=speech.onerror=()=>finish(message);
-      window.speechSynthesis.speak(speech);
+      speak(message,()=>finish(message),()=>finish(message+' · Audio unavailable. Try Test speaker.'));
     }
-    mic.onerror=e=>finish(e.error==='not-allowed'?'Allow microphone access in your browser and try again.':'Speech recognition failed ('+e.error+'). Tap Talk to Dave to retry.');
+    mic.onstart=()=>{status.textContent='Listening… Say “Read my tasks” or “What time is it?”';};
+    mic.onerror=e=>finish(({
+      'not-allowed':'Microphone blocked. Allow microphone access for Dave or open the site in Chrome.',
+      'service-not-allowed':'Speech recognition is blocked in this browser. Try Chrome.',
+      'audio-capture':'No microphone available. Check the input device and microphone permissions.',
+      'network':'Browser speech service cannot connect. Try opening Dave directly in Chrome.',
+      'no-speech':'No speech detected. Check your microphone and try again.'
+    })[e.error]||'Speech recognition stopped: '+e.error);
     mic.onend=()=>{if(!heard)finish('No speech detected. Tap Talk to Dave and try again.');};
     mic.onresult=async event=>{
       if(heard||signal.aborted)return;
+      const result=event.results[event.resultIndex??0];
+      const words=result[0].transcript.trim();
+      status.textContent='Heard “'+words+'”';
+      if(result.isFinal===false)return;
       heard=true;
       mic.onerror=null;
       try{
-        const action=command(event.results[0][0].transcript);
+        const query=words.replace(/[.!?]+$/,'');
+        if(/^(hi|hey|hello)( dave)?$|can you hear me/i.test(query))return say('Hi, I can hear you. Would you like me to read your tasks or reminders?');
+        if(/what time is it|current time|time now/i.test(query))return say(new Date().toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}));
+        if(/what day is it|today.s date/i.test(query))return say(new Date().toLocaleDateString('en-US',{dateStyle:'full'}));
+        const action=command(words);
         if(!action)return say('Browser voice supports tasks, reminders and plans. Try read my tasks, add task buy milk, or remind me to stretch in 10 minutes.');
         if(action.path){
           stopVoice();
@@ -221,9 +263,9 @@ export function setupConnections(api, run, submit) {
         say(rows.length?rows.slice(0,5).join('. ').slice(0,450):'No entries in your '+action.list+'.');
       }catch(error){finish(error.message);}
     };
-    status.textContent='Listening via browser speech service. Try “Read my tasks” or “Add task buy milk”.';
+    status.textContent='Starting microphone… Allow access if prompted.';
     mic.start();
-    timeout=setTimeout(()=>finish('Voice stopped.'),90000);
+    timeout=setTimeout(()=>finish('Voice timed out. Check microphone permissions or try Chrome.'),30000);
   }
   let call;
   const mute = el('voice-mute');
@@ -254,6 +296,7 @@ export function setupConnections(api, run, submit) {
     el('voice-call').textContent='Cancel call';
     el('call-status').textContent='Connecting voice…';
     try {
+    if(useBrowser) return browserVoice(signal);
     const status=await api('/integrations/status','GET',undefined,signal);
     if(signal.aborted) return;
     if(!status.available.voice || !status.email_verified) return browserVoice(signal);
@@ -300,7 +343,7 @@ export function setupConnections(api, run, submit) {
       el('voice-call').textContent='End voice call';
       el('voice-call').setAttribute('aria-pressed','true');
       timeout=setTimeout(stopVoice,10*60*1000);
-    } catch(error) {if(signal.aborted) return; stopVoice();throw error;}
+    } catch(error) {if(signal.aborted) return; stopVoice();el('call-status').textContent=error.message;throw error;}
   });
   el('enable-alarms').onclick=run(async()=>{
     if(!audioContext) audioContext=new AudioContext();
@@ -318,7 +361,7 @@ export function setupConnections(api, run, submit) {
     }
   }
   function stop() {
-    stopVoice(); alarmed.clear(); pendingAction=null; pendingCancel=null;
+    useBrowser=false; stopVoice(); alarmed.clear(); pendingAction=null; pendingCancel=null;
     el('action-review').close();
     inboxVersion++;
     for(const item of document.querySelectorAll('.connections details')) item.open=false;
