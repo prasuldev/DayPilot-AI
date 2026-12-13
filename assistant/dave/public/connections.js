@@ -24,7 +24,7 @@ export function setupConnections(api, run, submit) {
     el('connection-status').textContent = `Email ${s.email_verified ? 'verified' : 'not verified'} · Mobile ${s.phone_verified ? 'verified' : 'not verified'} · Google ${s.google_connected ? 'connected' : 'not connected'}. Available: ${Object.entries(s.available).filter(([,v]) => v).map(([k]) => k).join(', ') || 'No external providers connected yet'}.`;
     el('google-tools').hidden = !s.google_connected;
     el('connect-google').hidden = s.google_connected || !s.email_verified || !s.available.google;
-    el('email-code').hidden = el('email-verify').hidden = s.email_verified || !s.available.email;
+    feedback.hidden = el('email-code').hidden = el('email-verify').hidden = s.email_verified || !s.available.email;
     el('google-status').textContent = s.google_connected
       ? 'Connected. Load your inbox and calendar when you are ready.'
       : !s.available.google ? 'Google sign-in for Gmail and Calendar has not been configured on this server.'
@@ -67,8 +67,40 @@ export function setupConnections(api, run, submit) {
   el('answering').closest('details').addEventListener('toggle',run(async event=>{
     if(event.target.open) await refreshReception();
   }));
-  el('email-code').onclick = run(async () => { await api('/verify/email/start', 'POST'); el('notice').textContent = 'Verification code sent. Check your email.'; });
-  submit('email-verify', async (data) => { await api('/verify/email/check','POST',Object.fromEntries(data)); el('email-verify').reset(); await load(); });
+  const emailForm = el('email-verify');
+  const emailInput = emailForm.elements.namedItem('code');
+  const feedback = document.createElement('small');
+  feedback.setAttribute('role','status');
+  feedback.textContent = 'Use the latest 8-digit code within 10 minutes. A new code replaces the previous one.';
+  feedback.hidden = true;
+  emailForm.before(feedback);
+  const sendCode = el('email-code');
+  sendCode.onclick = run(async () => {
+    sendCode.disabled = true;
+    try {
+      await api('/verify/email/start','POST');
+      emailForm.reset();
+      feedback.textContent = 'Code sent. Check Gmail Updates or Spam. Only the newest code works for 10 minutes.';
+      emailInput.focus();
+    } finally { sendCode.disabled = false; }
+  });
+  submit('email-verify', async data => {
+    const code = String(data.get('code') ?? '').replace(/[\s\u200b-\u200f\ufeff-]/g,'');
+    if (!/^[0-9]{8}$/.test(code)) {
+      feedback.textContent = 'Enter all 8 digits from the newest email, including any leading zeros.';
+      emailInput.focus();
+      return;
+    }
+    try {
+      await api('/verify/email/check','POST',{code});
+    } catch (error) {
+      feedback.textContent = error.status === 422 ? 'Dave could not validate the code. Refresh the page and try again.' : error.message;
+      return;
+    }
+    emailForm.reset();
+    el('notice').textContent = 'Email verified.';
+    await load();
+  });
   submit('phone-start', async (data) => { await api('/verify/phone/start','POST',Object.fromEntries(data)); el('notice').textContent = 'SMS verification code sent.'; });
   submit('phone-verify', async (data) => { await api('/verify/phone/check','POST',Object.fromEntries(data)); el('phone-verify').reset(); await load(); });
   submit('preferences', async (data) => { await api('/preferences','PUT',{reminder_channel:data.get('reminder_channel'),email_marketing:data.has('email_marketing'),sms_marketing:data.has('sms_marketing')}); el('notice').textContent = 'Notification preferences saved.'; });
