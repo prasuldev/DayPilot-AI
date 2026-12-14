@@ -53,7 +53,7 @@ export function setupConnections(api, run, submit) {
       voiceSelect.value=style;
       tone='aman';
       try{tone=localStorage.getItem(voiceKey()+'.tone')||'aman';}catch{}
-      if(!['aman','eddy','reed'].includes(tone))tone='aman';
+      if(!['neural','aman','eddy','reed'].includes(tone))tone='aman';
       toneSelect.value=tone;
       toneSelect.parentElement && (toneSelect.parentElement.hidden=style!=='male');
     }
@@ -202,7 +202,56 @@ export function setupConnections(api, run, submit) {
     return null;
   }
   let playback=0;
+  let engine,context,source,watch;
+  function silence(){
+    clearTimeout(watch);
+    if(source){source.onended=null;source.stop();source=null;}
+  }
+  async function neural(text,id,done,failed){
+    const chunks=text.trim().match(/.{1,185}(?:\s+|$)|.{1,185}/gs)||[];
+    function fail(reason){
+      if(id!==playback)return;
+      clearTimeout(watch);
+      engine?.terminate();engine=null;
+      failed(reason);
+    }
+    try{
+      context ||= new AudioContext();
+      await context.resume();
+      if(id!==playback)return;
+      engine ||= new Worker(new URL('./neural.js',import.meta.url),{type:'module'});
+      engine.onerror=()=>fail('Voice engine could not load.');
+      function next(){
+        if(id!==playback)return;
+        if(!chunks.length){done('Soft neural');return;}
+        watch=setTimeout(()=>fail('Voice download timed out.'),150000);
+        engine.postMessage({id,text:chunks.shift()});
+      }
+      engine.onmessage=({data})=>{
+        if(data.id!==id||id!==playback)return;
+        clearTimeout(watch);
+        if(data.error)return fail(data.error);
+        try{
+          const buffer=context.createBuffer(1,data.samples.length,data.rate||24000);
+          buffer.copyToChannel(data.samples,0);
+          source=context.createBufferSource();
+          source.buffer=buffer;
+          const gain=context.createGain();
+          gain.gain.value=0.76;
+          source.connect(gain).connect(context.destination);
+          source.onended=()=>{source=null;next();};
+          source.start();
+        }catch{fail('Audio playback failed.');}
+      };
+      next();
+    }catch{fail('Local voice unavailable.');}
+  }
   function speak(text,done,failed) {
+    silence();
+    if(tone==='neural'&&style==='male'){
+      window.speechSynthesis?.cancel();
+      return neural(text,++playback,done,failed);
+    }
     const synth=window.speechSynthesis;
     if(!synth || !window.SpeechSynthesisUtterance){failed();return;}
     const id=++playback, preset=style;
@@ -258,10 +307,10 @@ export function setupConnections(api, run, submit) {
     const toneLabel=document.createElement('label');
     toneLabel.textContent='Dave’s preferred voice';
     toneSelect=document.createElement('select');
-    for(const value of ['aman','eddy','reed']){
+    for(const value of ['neural','aman','eddy','reed']){
       const option=document.createElement('option');
       option.value=value;
-      option.textContent=value[0].toUpperCase()+value.slice(1);
+      option.textContent=value==='neural'?'Soft neural · local download (~120 MB)':value[0].toUpperCase()+value.slice(1);
       toneSelect.append(option);
     }
     toneLabel.append(toneSelect);
@@ -273,7 +322,7 @@ export function setupConnections(api, run, submit) {
     };
     voiceSelect.onchange=()=>{
       if(call)stopVoice();
-      playback++;
+      playback++;silence();
       window.speechSynthesis?.cancel();
       style=voiceSelect.value;
       toneLabel.hidden=style!=='male';
@@ -285,8 +334,8 @@ export function setupConnections(api, run, submit) {
       if(call)stopVoice();
 
       const name=matchingVoices()[0]?.name||'Loading voices';
-      info.textContent='Playing '+name+'…';
-      const failed=()=>{if(!call)info.textContent='No matching voice could play. Check site sound permissions and installed English voices.';};
+      info.textContent=tone==='neural'&&style==='male'?'Preparing local neural voice. First download may take a minute…':'Playing '+name+'…';
+      const failed=reason=>{if(!call)info.textContent=reason||'No matching voice could play. Check site sound permissions and installed English voices.';};
       speak('Hi, I’m '+assistantName()+'. Take your time. How can I help today?',fallback=>{if(!call)info.textContent='Preview finished · '+(typeof fallback==='string'?fallback:name);},failed);
     };
   }
@@ -416,7 +465,7 @@ export function setupConnections(api, run, submit) {
     mute.textContent = muted ? 'Unmute' : 'Mute';
   };
   function stopVoice() {
-    playback++;
+    playback++;silence();
     call?.abort();
     call = null;
     mute.hidden = true;
