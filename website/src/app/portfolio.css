@@ -1,0 +1,80 @@
+/* Portfolio additions: scoped to the existing design system and theme tokens. */
+.accent-type {color:var(--accent);font-style:normal}
+.portfolio-hero {gap:clamp(2rem,5vw,5rem)}
+.portfolio-hero .intro {max-width:34rem}
+.portfolio-hero h1 {font-size:clamp(3.2rem,6.6vw,6.65rem)}
+.portfolio-hero-art {min-height:24rem}
+.hero-art-label {position:absolute;font:700 .62rem/1.3 ui-monospace,monospace;letter-spacing:.22em;color:#b4c7ff}
+.art-label-top {top:9%;left:8%}
+.art-label-bottom {bottom:9%;right:8%}
+.hero-meta {display:flex;align-items:center;gap:.8rem;margin-top:2.5rem;color:var(--muted);font-size:.81rem;letter-spacing:.03em}
+.meta-dot {background:var(--accent);width:.27rem;height:.27rem;border-radius:50%}
+.social-inline {display:flex;gap:1.5rem;margin-top:1.6rem;flex-wrap:wrap}
+.social-inline a,.text-link {display:inline-flex;align-items:center;gap:.5rem;font-weight:700;color:var(--ink);font-size:.91rem}
+.social-inline a:hover,.text-link:hover {color:var(--accent)}
+.section-topline {display:flex;align-items:end;justify-content:space-between;gap:2rem}
+.section-topline>p {max-width:19rem;color:var(--muted);font-size:.96rem}
+.expertise-card {transition:transform .2s ease,border-color .2s ease}
+.expertise-card:hover {transform:translateY(-4px);border-color:var(--accent)}
+.projects-section {padding-bottom:clamp(3rem,7vw,6rem)}
+.project-count {vertical-align:top;display:inline-block;font-size:.85rem;color:var(--muted);letter-spacing:0;margin:.5rem 0 0 .6rem}
+.project-list {display:grid;gap:1.45rem;margin-top:2.7rem}
+.project-card {display:grid;grid-template-columns:minmax(0,1.04fr) minmax(0,1fr);gap:0;overflow:hidden;border:1px solid var(--line);border-radius:1.1rem;background:var(--panel)}
+.project-media {min-width:0;min-height:23rem;position:relative;overflow:hidden;display:grid;place-items:center;background:#10182f}
+.project-content {padding:clamp(1.5rem,3.1vw,3rem);display:flex;align-items:flex-start;flex-direction:column;justify-content:center}
+.project-overline {width:100%;display:flex;align-items:center;justify-content:space-between;gap:.8rem;flex-wrap:wrap;color:var(--muted);font-size:.7rem;font-weight:750;letter-spacing:.095em;text-transform:uppercase}
+.project-status {display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:99px;padding:.28rem .6rem;color:var(--accent);font-size:.66rem;letter-spacing:.04em;white-space:nowrap}
+.project-content h3 {font-size:clamp(1.7rem,3vw,2.6rem);line-height:1.16;letter-spacing:-.055em;margin:1.1rem 0 0}
+.project-description {color:var(--muted);line-height:1.73;margin-top:.95rem;font-size:.96rem}
+.project-features {display:flex;flex-wrap:wrap;gap:.45rem;margin-top:1.3rem}
+.project-features span {display:inline-flex;align-items:center;font-size:.75rem;padding:.4rem .65rem;border:1px solid var(--line);background:var(--soft);border-radius:.4rem;color:var(--ink)}
+.project-tech {font-size:.78rem;color:var(--muted);margin-top:1.2rem}
+.project-link {display:inline-flex;align-items:center;gap:.45rem;margin-top:1.5rem;font-weight:750;font-size:.9rem;color:var(--accent);border-bottom:1px solid currentColor;padding-bottom:.2rem}
+.project-link:hover {gap:.8rem}
+.visual-caption {position:absolute;bottom:1rem;left:1rem;border:1px solid #ffffff3b;border-radius:99px;background:#080c20c9;backdrop-filter:blur(8px);padding:.34rem .7rem;color:#e4eafd;font-size:.64rem;letter-spacing:.03em}
+.bakery {background:#e2def3}
+.bakery-image-frame {width:100%;height:100%;position:relative;display:grid;place-items:center}
+.bakery-image-frame img {width:100%;height:100%;object-fit:contain}
+.daypilot {background:radial-gradient(circle at 70% 30%,#4e5eb8,#142044 62%,#0b1227);padding:2.4rem}
+.visual-daypilot {width:min(90%,23rem);border:1px solid #8797e255;border-radius:.85rem;overflow:hidden;background:#111a34;box-shadow:0 24px 45px #05081977;transform:rotate(-3deg);color:#f3f5ff}
+.visual-window-head {padding:.75rem .9rem;display:flex;align-items:center;gap:.65rem;border-bottom:1px solid #ffffff26;font-size:.72rem;font-weight:700}
+.visual-mark {display:grid;place-items:center;font-weight:900;background:#687bff;border-radius:.32rem;width:1.55rem;height:1.55rem}
+.window-dots {margin-left:auto;color:#91a4db;letter-spacing:.2em;font-size:.4rem}
+.visual-window-body {display:flex;flex-direction:column;gap:.7rem;padding:1.35rem}
+.visual-greeting {font-size:1.35rem;font-weight:750;letter-spacing:-.045em;margin-bottom:.3rem}
+.visual-window-date {font-size:.55rem;color:#aab9fc;letter-spacing:.17em}
+.visual-task {display:flex;align-items:center;gap:.65rem;padding:.65rem;border:1px solid #ffffff27;border-radius:.45rem;font-size:.75rem;background:#ffffff0b}
+.visual-task svg {color:#a3b0ff;flex:none}
+.roadsafety {background:radial-gradient(circle at 45% 35%,#2a655e,#091f2b 65%,#08141f);color:#e2fff2}
+.visual-road {width:100%;height:100%;display:flex;align-items:center;justify-content:center;flex-direction:column;position:relative;overflow:hidden;gap:.8rem}
+.road-grid {position:absolute;inset:0;background:linear-gradient(#c8fff515 1px,transparent 1px),linear-gradient(90deg,#c8fff515 1px,transparent 1px);background-size:2rem 2rem;transform:perspective(420px) rotateX(35deg) scale(1.5);opacity:.4}
+.road-icon {color:#8df3c5;filter:drop-shadow(0 0 15px #72f4d87a);z-index:1}
+.visual-road>span:not(.visual-caption) {font-size:1.2rem;letter-spacing:.14em;font-weight:750;z-index:1}
+.road-line {width:10rem;height:1px;background:#77e5cd;z-index:1}
+.visual-road small {font-size:.65rem;letter-spacing:.16em;z-index:1;color:#a6d5ce}
+.photovision {background:radial-gradient(circle at 48% 46%,#6a4499,#251d53 60%,#120e31);color:#f6eeff}
+.visual-photo {display:flex;align-items:center;justify-content:center;flex-direction:column;gap:1rem;width:100%;height:100%;position:relative}
+.photo-object {width:11rem;height:11rem;border:1px solid #deb3ff7d;border-radius:1.5rem;display:grid;place-items:center;position:relative;background:#ead0ff12;transform:rotate(-5deg)}
+.photo-object svg {color:#e0c6ff}
+.photo-scan {position:absolute;top:18%;left:8%;right:8%;height:2px;background:#dabaef;box-shadow:0 0 18px #efc6ff}
+.visual-photo>span:not(.visual-caption) {font-size:1.2rem;letter-spacing:.14em;font-weight:800}
+.visual-photo>span>span {color:#f1bdff}
+.visual-photo small {font-size:.65rem;letter-spacing:.2em;color:#dcc7ff}
+.portfolio-feature {background:linear-gradient(130deg,var(--panel),var(--soft))}
+.portfolio-feature .product-preview li {color:#eef3ff}
+.portfolio-feature .product-preview li svg {flex:none;color:#b7ddf7}
+.dave-section {align-items:stretch}
+.dave-section>div:first-child {align-self:center}
+.dave-section .text-link {margin-top:1.5rem;color:var(--accent)}
+.dave-concept {min-height:19rem;padding:2rem;border:1px solid #4056a0;border-radius:1rem;background:radial-gradient(circle at 60% 35%,#293d82,#121a3b 65%,#0c132b);color:#fff;display:flex;align-items:center;justify-content:center;flex-direction:column;text-align:center}
+.dave-symbol {width:6rem;height:6rem;display:grid;place-items:center;border:1px solid #849bff7d;border-radius:50%;box-shadow:0 0 45px #617eff44;color:#b3c3ff;margin-bottom:1rem}
+.dave-concept p {font-size:1.6rem;line-height:1.25;letter-spacing:-.04em}
+.dave-concept strong {color:#b6c4ff}
+.dave-concept>span {font-size:.65rem;letter-spacing:.2em;color:#bdc8e9;margin-top:1.4rem}
+.portfolio-contact {padding:clamp(2rem,5vw,4rem) 1rem}
+.portfolio-contact h2 {font-size:clamp(3rem,7vw,6.8rem)}
+.portfolio-contact .actions {justify-content:center;margin-top:2.2rem}
+.portfolio-contact .section-copy {max-width:34rem}
+@media(max-width:59rem){.project-card {grid-template-columns:1fr}.project-media{min-height:20rem;aspect-ratio:1.85}.section-topline{align-items:start}}
+@media(max-width:43rem){.section-topline{display:block}.section-topline>p{margin-top:1rem}.project-content{padding:1.5rem}.project-media{aspect-ratio:1.38;min-height:17rem}.portfolio-hero h1{font-size:clamp(3rem,13vw,4.5rem)}.hero-meta{margin-top:1.8rem}.portfolio-hero-art{min-height:18rem}.portfolio-contact h2{font-size:3.2rem}.visual-daypilot{width:95%}.visual-caption{bottom:.6rem;left:.6rem}.project-features span{font-size:.7rem}}
+@media(prefers-reduced-motion:reduce){.expertise-card{transition:none}}
