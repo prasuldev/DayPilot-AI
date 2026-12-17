@@ -1,4 +1,4 @@
-import { ArrowDownRight, ArrowUpRight, Github, Linkedin, Mail, Sparkles, ShieldCheck, BrainCircuit, ScanEye, Building2, Bot, ExternalLink } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, Github, Linkedin, BrainCircuit, ScanEye, Building2, Bot } from "lucide-react";
 
 const projects = [
   {
