@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowRight, ArrowUpRight, BrainCircuit, CalendarCheck2, CheckCircle2, Github, Linkedin, Mail, Mic2, Sparkles, Workflow } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUpRight, BrainCircuit, CalendarCheck2, Camera, CheckCircle2, Github, Linkedin, Mail, Mic2, Sparkles, Workflow } from "lucide-react";
 import Image from "next/image";
 import { Brand } from "./navigation";
 import "./portfolio.css";
