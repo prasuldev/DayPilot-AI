@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowRight, ArrowUpRight, BrainCircuit, CalendarCheck2, Camera, CheckCircle2, Github, Linkedin, Mail, Mic2, ShieldCheck, Sparkles, Workflow } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUpRight, BrainCircuit, CalendarCheck2, Camera, CheckCircle2, Github, Linkedin, Mail, Mic2, Sparkles, Workflow } from "lucide-react";
 import { Brand } from "./navigation";
 import "./portfolio.css";
 
@@ -110,9 +110,15 @@ export default function Home() {
                     </div><span className="visual-caption">Concept illustration · Not a live screenshot</span>
                   </div>
                 ) : project.theme === "roadsafety" ? (
-                  <div className="visual-road" aria-label="Abstract illustration of traffic monitoring"><div className="road-grid" /><ShieldCheck className="road-icon" size={75} strokeWidth={1.2} /><span>ROAD SAFETY / AI VISION</span><div className="road-line" /><small>DETECTION · EVIDENCE · INSIGHTS</small><span className="visual-caption">Concept illustration</span></div>
+                  <div className="screenshot-frame">
+                    <img src="/ai-road-safety.webp" alt="AI Road Safety Assistant project visual showing computer vision detecting a motorcycle helmet and car seatbelt on a Dubai road" loading="lazy" />
+                    <span className="visual-caption">AI Road Safety Assistant · Project visual</span>
+                  </div>
                 ) : (
-                  <div className="visual-photo" aria-label="Abstract illustration of image analysis"><div className="photo-object"><Camera size={75} strokeWidth={1.3}/><span className="photo-scan" /></div><span>PHOTO<span>VISION</span> AI</span><small>IMAGE UNDERSTANDING</small><span className="visual-caption">Concept illustration</span></div>
+                  <div className="screenshot-frame">
+                    <img src="/photovision-ai.webp" alt="PhotoVision AI project visual showing object detection, image captions and subject identification on a desktop interface" loading="lazy" />
+                    <span className="visual-caption">PhotoVision AI · Project visual</span>
+                  </div>
                 )}
               </div>
               <div className="project-content">
