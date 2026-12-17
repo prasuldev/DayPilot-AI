@@ -76,8 +76,8 @@ export default function Home() {
           <div>
             <p className="section-copy">This portfolio brings together applied AI projects in enterprise intelligence, digital assistants, computer vision and automation. Each project begins with a real problem and explores how technology can help people work more confidently and efficiently.</p>
             <div className="social-inline">
-              <a href="https://github.com/prasuldev" target="_blank" rel="noopener noreferrer"><Github size={17} aria-hidden="true" /> GitHub <ArrowUpRight size={14} aria-hidden="true" /></a>
-              <a href="https://www.linkedin.com/in/prasuldevv-c-p-0aa6ab3b9/" target="_blank" rel="noopener noreferrer"><Linkedin size={17} aria-hidden="true" /> LinkedIn <ArrowUpRight size={14} aria-hidden="true" /></a>
+              <a href="https://github.com/prasuldev" target="_blank" rel="noopener noreferrer"><Code2 size={17} aria-hidden="true" /> GitHub <ArrowUpRight size={14} aria-hidden="true" /></a>
+              <a href="https://www.linkedin.com/in/prasuldevv-c-p-0aa6ab3b9/" target="_blank" rel="noopener noreferrer"><BriefcaseBusiness size={17} aria-hidden="true" /> LinkedIn <ArrowUpRight size={14} aria-hidden="true" /></a>
             </div>
           </div>
         </section>
@@ -156,8 +156,8 @@ export default function Home() {
         <section className="section shell" id="contact" aria-labelledby="contact-heading">
           <div className="contact portfolio-contact"><p className="eyebrow">06 / Connect</p><h2 id="contact-heading">Let&apos;s build<br /><em className="accent-type">what&apos;s next.</em></h2><p className="section-copy">Interested in AI engineering, automation or building something useful? Explore the work or connect professionally.</p>
             <div className="actions contact-actions">
-              <a className="button primary" href="https://www.linkedin.com/in/prasuldevv-c-p-0aa6ab3b9/" target="_blank" rel="noopener noreferrer"><Linkedin size={18} aria-hidden="true" /> Connect on LinkedIn <ArrowUpRight size={17} aria-hidden="true"/></a>
-              <a className="button secondary" href="https://github.com/prasuldev" target="_blank" rel="noopener noreferrer"><Github size={18} aria-hidden="true" /> GitHub projects <ArrowUpRight size={17} aria-hidden="true" /></a>
+              <a className="button primary" href="https://www.linkedin.com/in/prasuldevv-c-p-0aa6ab3b9/" target="_blank" rel="noopener noreferrer"><BriefcaseBusiness size={18} aria-hidden="true" /> Connect on LinkedIn <ArrowUpRight size={17} aria-hidden="true"/></a>
+              <a className="button secondary" href="https://github.com/prasuldev" target="_blank" rel="noopener noreferrer"><Code2 size={18} aria-hidden="true" /> GitHub projects <ArrowUpRight size={17} aria-hidden="true" /></a>
               {contactEmail && <a className="button secondary" href={`mailto:${contactEmail}`}><Mail size={18} aria-hidden="true" /> Email <ArrowUpRight size={17} aria-hidden="true" /></a>}
             </div>
           </div>
