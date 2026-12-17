@@ -1,4 +1,5 @@
 import { ArrowDown, ArrowRight, ArrowUpRight, BrainCircuit, CalendarCheck2, CheckCircle2, Github, Linkedin, Mail, Mic2, Sparkles, Workflow } from "lucide-react";
+import Image from "next/image";
 import { Brand } from "./navigation";
 import "./portfolio.css";
 
@@ -99,24 +100,24 @@ export default function Home() {
               <div className={`project-media ${project.theme}`}>
                 {project.image ? (
                   <div className="bakery-image-frame">
-                    <img src="/jerusalem-bakery.webp" alt="Jerusalem Bakery Odoo application launcher with DAVE.AI icon and assistant illustration" loading="lazy" />
+                    <Image unoptimized width={1280} height={720} src="/jerusalem-bakery.webp" alt="Jerusalem Bakery Odoo application launcher with DAVE.AI icon and assistant illustration" loading="lazy" />
                     <span className="visual-caption">Jerusalem Bakery · Interface screenshot</span>
                   </div>
                 ) : project.theme === "daypilot" ? (
                   <div className="visual-daypilot" aria-label="Illustration of a DayPilot planning workspace">
                     <div className="visual-window-head"><span className="visual-mark">D</span><span>DayPilot AI</span><span className="window-dots">● ● ●</span></div>
-                    <div className="visual-window-body"><span className="visual-greeting">Your day, simplified.</span><span className="visual-window-date">TODAY'S FOCUS</span>
+                    <div className="visual-window-body"><span className="visual-greeting">Your day, simplified.</span><span className="visual-window-date">TODAY&apos;S FOCUS</span>
                       <div className="visual-task"><CheckCircle2 size={16} /> Priorities &amp; planning</div><div className="visual-task"><CalendarCheck2 size={16} /> Calendar &amp; reminders</div><div className="visual-task"><Mic2 size={16} /> Talk to Dave</div>
                     </div><span className="visual-caption">Concept illustration · Not a live screenshot</span>
                   </div>
                 ) : project.theme === "roadsafety" ? (
                   <div className="screenshot-frame">
-                    <img src="/ai-road-safety.webp" alt="AI Road Safety Assistant project visual showing computer vision detecting a motorcycle helmet and car seatbelt on a Dubai road" loading="lazy" />
+                    <Image unoptimized width={1280} height={720} src="/ai-road-safety.webp" alt="AI Road Safety Assistant project visual showing computer vision detecting a motorcycle helmet and car seatbelt on a Dubai road" loading="lazy" />
                     <span className="visual-caption">AI Road Safety Assistant · Project visual</span>
                   </div>
                 ) : (
                   <div className="screenshot-frame">
-                    <img src="/photovision-ai.webp" alt="PhotoVision AI project visual showing object detection, image captions and subject identification on a desktop interface" loading="lazy" />
+                    <Image unoptimized width={1280} height={720} src="/photovision-ai.webp" alt="PhotoVision AI project visual showing object detection, image captions and subject identification on a desktop interface" loading="lazy" />
                     <span className="visual-caption">PhotoVision AI · Project visual</span>
                   </div>
                 )}
