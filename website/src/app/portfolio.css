@@ -78,3 +78,6 @@
 @media(max-width:59rem){.project-card {grid-template-columns:1fr}.project-media{min-height:20rem;aspect-ratio:1.85}.section-topline{align-items:start}}
 @media(max-width:43rem){.section-topline{display:block}.section-topline>p{margin-top:1rem}.project-content{padding:1.5rem}.project-media{aspect-ratio:1.38;min-height:17rem}.portfolio-hero h1{font-size:clamp(3rem,13vw,4.5rem)}.hero-meta{margin-top:1.8rem}.portfolio-hero-art{min-height:18rem}.portfolio-contact h2{font-size:3.2rem}.visual-daypilot{width:95%}.visual-caption{bottom:.6rem;left:.6rem}.project-features span{font-size:.7rem}}
 @media(prefers-reduced-motion:reduce){.expertise-card{transition:none}}
+
+.screenshot-frame {position:relative;width:100%;height:100%;display:grid;place-items:center;overflow:hidden;background:#0c1222}
+.screenshot-frame img {width:100%;height:100%;object-fit:contain}
