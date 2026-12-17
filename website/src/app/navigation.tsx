@@ -4,8 +4,8 @@ import { useState } from "react";
 import { ArrowUpRight, Menu, X } from "lucide-react";
 
 const links = [
-  ["Home", "#home"], ["About", "#about"], ["AI & Innovation", "#innovation"],
-  ["Products", "#products"], ["Meet Dave", "#dave"],
+  ["Home", "#home"], ["About", "#about"], ["Expertise", "#innovation"],
+  ["Projects", "#projects"], ["DayPilot AI", "#products"], ["Meet Dave", "#dave"],
 ];
 
 export function Brand() {
