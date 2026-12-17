@@ -2,23 +2,23 @@ import type { Metadata } from "next";
 import { Header } from "./navigation";
 import "./globals.css";
 
-const description = "dave.ai explores practical AI for everyday work. Discover DayPilot AI and meet Dave, your personal assistant.";
+const description = "Discover the dave.ai AI portfolio: Jerusalem Bakery intelligence, DayPilot AI, Road Safety Assistant, and PhotoVision AI.";
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL;
 
 export const metadata: Metadata = {
   metadataBase: siteUrl ? new URL(siteUrl) : undefined,
-  title: "dave.ai — AI for the workday",
+  title: "dave.ai — AI Engineering & Projects",
   description,
   applicationName: "dave.ai",
   alternates: siteUrl ? { canonical: "/" } : undefined,
   openGraph: {
-    title: "dave.ai — AI for the workday",
+    title: "dave.ai — AI Engineering & Projects",
     description,
     siteName: "dave.ai",
     type: "website",
     url: siteUrl,
   },
-  twitter: { card: "summary", title: "dave.ai — AI for the workday", description },
+  twitter: { card: "summary", title: "dave.ai — AI Engineering & Projects", description },
   icons: { icon: "/mark.svg" },
 };
 
