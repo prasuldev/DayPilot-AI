@@ -14,7 +14,7 @@
   <p id="notice" role="status" class="notice"></p>
   <div id="auth-shell" class="auth-shell" hidden>
     <div class="auth-art">
-      <strong class="brand"><img src="./assets/mark.svg" alt="">dave.ai</strong>
+      <strong class="brand"><img src="./assets/mark.svg" alt=""><span>dave<span class="dot-ai">.ai</span></span></strong>
       <div class="art-copy"><h2>Your day, <br>in sync.</h2><p>One place to talk, plan and remember.</p></div>
     </div>
     <form id="auth" class="auth-card">
@@ -43,26 +43,34 @@
 
   <div id="workspace" class="workspace" hidden>
     <aside id="chat-sidebar" class="sidebar" aria-label="Conversations">
-      <a class="wordmark brand" href="./"><img src="./assets/mark.svg" alt="">dave.ai</a>
-      <button id="new-chat" class="new-chat" type="button"><span aria-hidden="true">＋</span> New chat</button>
-      <h2>Workspace</h2><nav id="tools-nav" aria-label="DayPilot tools"><button type="button" data-panel="task"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6l2 2 4-5 M13 6h8 M4 16l2 2 4-5 M13 16h8"/></svg>Tasks</button>
+      <a class="wordmark brand" href="./"><img src="./assets/mark.svg" alt=""><span>dave<span class="dot-ai">.ai</span></span></a>
+      <button id="close-sidebar" class="icon-button" aria-label="Close navigation"><svg class="i i-close" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+      <button id="new-chat" class="new-chat" type="button"><svg class="i i-compose" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M16.5 4.5l3 3M21 6l-11 11-4 1 1-4L18 3a2.12 2.12 0 1 1 3 3Z"/></svg>New chat<kbd>Alt N</kbd></button>
+      <h2>Workspace</h2>
+      <button id="overview" type="button" aria-current="page"><svg class="i i-grid" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>Overview</button>
+      <nav id="tools-nav" aria-label="DayPilot tools"><button type="button" data-panel="task"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6l2 2 4-5 M13 6h8 M4 16l2 2 4-5 M13 16h8"/></svg>Tasks</button>
 <button type="button" data-panel="plan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4 M8 15h4"/></svg>Daily plan</button>
 <button type="button" data-panel="reminder"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17h16l-2-4V9a6 6 0 0 0-12 0v4z M10 20q2 3 4 0"/></svg>Reminders</button>
 <button type="button" data-panel="memory"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg>Saved memory</button>
 <button type="button" data-panel="admin" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V9 M11 20V4 M18 20v-7"/></svg>Admin</button>
-</nav><label class="search-label"><span class="sr-only">Search conversations</span> <input id="chat-search" type="search" placeholder="Search conversations"></label>
-      <h2>Conversations</h2>
+</nav>
+      <div class="history-head"><h2>Recent chats</h2>
+        <button class="icon-button" id="search-toggle" type="button" aria-expanded="false" aria-controls="chat-search" aria-label="Search conversations"><svg class="i i-search" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0M16 16l5 5"/></svg></button>
+      </div>
+      <input id="chat-search" aria-label="Search conversations" type="search" placeholder="Search conversations" hidden>
       <ul id="chat-list" class="chat-list"></ul>
       <div class="sidebar-bottom">
-        <p id="account"></p>
-        <button id="settings-open" type="button" aria-haspopup="dialog" class="subtle">⚙ &nbsp; Settings</button>
+        <button id="settings-open" type="button" aria-haspopup="dialog" aria-label="Profile and settings">
+          <span class="avatar" id="initial"></span><span class="identity"><strong id="profile-name"></strong><span id="account"></span></span><svg class="i i-gear" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4 10 2h4l1 2 2 1 2.5-.2L22 9l-2 2v2l2 2-2.5 4.2L17 19l-2 1-1 2h-4l-1-2-2-1-2.5.2L2 15l2-2v-2L2 9l2.5-4.2L7 5zM16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0"/></svg>
+        </button>
       </div>
     </aside>
-
+    <button type="button" aria-label="Dismiss navigation" id="sidebar-scrim" tabindex="-1"></button>
     <div class="chat-main">
       <header class="chat-header">
-        <button id="toggle-sidebar" type="button" class="subtle mobile-nav" aria-controls="chat-sidebar" aria-expanded="false">Menu</button>
-        <p id="chat-title">New chat</p>
+        <button id="toggle-sidebar" type="button" class="icon-button" aria-label="Toggle sidebar" aria-controls="chat-sidebar" aria-expanded="false"><svg class="i i-panel" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM9 4v16"/></svg></button>
+        <span class="crumb">Workspace</span>
+        <p id="chat-title">Overview</p>
         <div class="header-actions">
           <details id="chat-menu" hidden>
             <summary>Manage chat</summary>
@@ -72,23 +80,35 @@
             </div>
           </details>
           <button id="open-tools" type="button" class="subtle" hidden>Back to chat</button>
+          <button class="icon-button" id="toggle-theme" type="button" aria-label="Switch theme" title="Switch theme"><svg class="i i-sun" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg class="i i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14a9 9 0 1 1-10-11A8 8 0 0 0 20.5 14Z"/></svg></button>
+          <button class="icon-button" id="notifications" type="button" aria-label="Open reminders" title="Reminders"><svg class="i i-bell" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17h18q-2-3-2-7a7 7 0 0 0-14 0q0 4-2 7ZM10 20q2 3 4 0"/></svg></button>
         </div>
       </header>
       <p id="temporary-preview" class="preview-note" hidden>Temporary preview. Use test data only. Data resets when the service restarts.</p>
 
       <section class="chat-scroll" id="chat-scroll" aria-label="Chat">
         <div id="empty-chat" class="empty-chat">
-          <div class="day-banner"><p id="day-date"></p><h1 id="greeting">Welcome back</h1><p>What would you like to do today?</p></div>
-          <div class="day-cards">
-            <button data-open="task">Open tasks<strong id="open-count"></strong></button>
-            <button data-open="reminder">Reminders<strong id="reminder-count"></strong></button>
-            <button data-open="plan">Plan slots<strong id="slot-count"></strong></button>
+          <div class="day-banner">
+            <p class="date"><svg class="i i-calendar" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2ZM3 10h18M8 3v4m8-4v4"/></svg><span id="day-date"></span></p>
+            <h1 id="greeting">Welcome back</h1>
+            <p id="welcome-copy">What would you like to focus on?</p>
           </div>
-          <h2>Ask Dave</h2>
-          <div class="suggestions">
-            <button type="button" data-prompt="Help me plan a focused workday. Ask me what I need to get done.">Plan my day</button>
-            <button type="button" data-prompt="Help me break a project into clear, manageable steps.">Break down a project</button>
-            <button type="button" data-prompt="Help me think through a decision. Ask for the options and what matters to me.">Think through a decision</button>
+          <div class="day-cards">
+            <button data-open="task"><span>Open tasks</span><strong id="open-count"></strong><svg class="i i-diagonal" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></button>
+            <button data-open="reminder"><span>Reminders</span><strong id="reminder-count"></strong><svg class="i i-diagonal" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></button>
+            <button data-open="plan"><span>Plan slots</span><strong id="slot-count"></strong><svg class="i i-diagonal" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></button>
+          </div>
+          <section id="agenda" hidden>
+            <div class="section-title"><h2>Up next</h2><button id="agenda-more" type="button">Daily plan <svg class="i i-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button></div>
+            <ul id="agenda-list"></ul>
+          </section>
+          <div class="shortcuts">
+            <h2>Quick start</h2>
+            <div class="suggestions">
+              <button type="button" data-prompt="Help me plan a focused workday. Ask me what I need to get done."><svg class="i i-spark" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9ZM19 2v6m-3-3h6"/></svg>Plan my day</button>
+              <button type="button" data-prompt="Help me break a project into clear, manageable steps."><svg class="i i-project" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5"/></svg>Break down a project</button>
+              <button type="button" data-prompt="Help me think through a decision. Ask for the options and what matters to me."><svg class="i i-idea" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 16q0-1-2-3a7 7 0 1 1 12 0q-2 2-2 3ZM9 19h6m-5 3h4"/></svg>Think through a decision</button>
+            </div>
           </div>
         </div>
         <div class="history-wrap"><button id="older-messages" class="subtle" type="button" hidden>Earlier messages</button></div>
@@ -101,7 +121,7 @@
       <section>
         <h2>Tasks</h2>
         <form id="task">
-          <label>Task <input name="title" maxlength="200" required></label>
+          <label>Task <input placeholder="What needs to get done?" name="title" maxlength="200" required></label>
           <label>Minutes <input name="minutes" type="number" min="1" max="1440" value="30" required></label>
           <label>Priority <select name="priority"><option value="high">High</option><option value="medium" selected>Medium</option><option value="low">Low</option></select></label>
           <button>Add task</button>
@@ -130,7 +150,7 @@
       <section>
         <h2>Reminders</h2>
         <form id="reminder">
-          <label>Reminder <input name="title" maxlength="200" required></label>
+          <label>Reminder <input placeholder="What should Dave remind you about?" name="title" maxlength="200" required></label>
           <label>Due <input name="due_at" type="datetime-local" required></label>
           <button>Add reminder</button>
         </form>
@@ -139,7 +159,7 @@
         <div class="connections" id="connections">
         <h3>Connect your accounts</h3>
         <p id="connection-status" role="status"></p>
-        <p>Verify your email to use external connections. Voice audio goes to the AI provider when you start a call.</p>
+        <p>External connections require a verified email. Voice calls share audio with your configured voice provider.</p>
         <button id="email-code" type="button">Email me a verification code</button>
         <form id="email-verify"><label>Email code <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label><button>Verify email</button></form>
         <details><summary>Gmail &amp; Google Calendar</summary>
@@ -194,20 +214,20 @@
       <footer class="chat-footer">
         <form id="question" class="composer">
           <label class="sr-only" for="prompt">Message Dave</label>
-          <textarea id="prompt" name="message" placeholder="Message Dave…" maxlength="4000" required rows="2"></textarea>
+          <textarea id="prompt" name="message" placeholder="Ask Dave anything…" maxlength="4000" required rows="2"></textarea>
           <div class="composer-actions">
-            <label class="chip"><input name="search" type="checkbox"> Search web</label>
-            <label class="chip"><input name="memory" type="checkbox"> Memory</label>
+            <label class="chip" title="Search web"><input name="search" type="checkbox"><svg class="i i-globe" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20m-10-10q-9 10 0 20 9-10 0-20"/></svg><span>Search web</span></label>
+            <label class="chip" title="Include saved memory"><input name="memory" type="checkbox"><svg class="i i-memory" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg><span>Memory</span></label>
             <span class="spacer"></span>
+            <button id="dictate" type="button" class="icon-button" hidden aria-label="Dictate" title="Dictate a message"><svg class="i i-mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0ZM5 10v1a7 7 0 0 0 14 0v-1M12 18v4"/></svg></button>
             <button id="voice-mute" type="button" class="subtle" aria-pressed="false" hidden>Mute</button>
             <button id="voice-call" title="Up to 500 output tokens per spoken reply" type="button" aria-pressed="false">Talk to Dave</button>
-            <button id="dictate" type="button" class="subtle" hidden>Dictate</button>
-            <button id="send-message" type="submit" aria-label="Send message">↑</button>
+            <button id="send-message" type="submit" aria-label="Send message"><svg class="i i-up" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
           </div>
         </form>
         <p id="chat-status" role="status"></p>
         <p id="call-status" role="status"></p><audio id="voice-audio" autoplay></audio>
-        <small id="voice-note" hidden>Dictation uses your browser’s speech recognition service.</small>
+        <small class="sr-only" id="voice-note" hidden>Dictation uses your browser’s speech recognition service.</small>
       </footer>
     </div>
 

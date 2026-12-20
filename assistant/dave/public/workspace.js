@@ -1,5 +1,6 @@
 import { setupChat } from "./chat.js";
 import { setupConnections } from "./connections.js";
+import { buildAgenda, profileLabel } from "./overview.js";
 
 const byId = (id) => document.getElementById(id);
 const notice = byId("notice");
@@ -53,7 +54,15 @@ function submit(id, handler) {
 function items(id, records, describe, action) {
   byId(id).replaceChildren(...records.map((record) => {
     const item = document.createElement("li");
-    item.textContent = describe(record);
+    const title = document.createElement("span");
+    if (record.title) {
+      title.textContent = record.title;
+      const small = document.createElement("small");
+      small.textContent = describe(record);
+      title.append(small);
+    } else title.textContent = describe(record);
+    if (id === "tasks") item.dataset.status = record.status;
+    item.append(title);
     if (action) {
       const button = document.createElement("button");
       button.textContent = action.label(record);
@@ -71,6 +80,42 @@ function localTime(value) {
   return new Date(value).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 }
 
+let schedule = [];
+function displayToday() {
+  const now = new Date();
+  byId("day-date").textContent = now.toLocaleDateString(undefined, {weekday:"long",month:"long",day:"numeric"});
+  byId("greeting").textContent = now.getHours() < 12 ? "Good morning" : now.getHours() < 18 ? "Good afternoon" : "Good evening";
+  const upcoming = schedule.filter(item => item.until > now).slice(0, 3);
+  byId("agenda").hidden = !upcoming.length;
+  byId("agenda-list").replaceChildren(...upcoming.map(item => {
+    const li = document.createElement("li");
+    const row = document.createElement("button");
+    row.type = "button";
+    row.dataset.tool = item.tool;
+    const time = document.createElement("time");
+    time.dateTime = item.at.toISOString();
+    const today = item.at.toDateString() === now.toDateString();
+    time.textContent = item.at <= now ? "Now" : item.at.toLocaleString([], {
+      ...(!today && {month:"short",day:"numeric"}),hour:"numeric",minute:"2-digit"
+    });
+    const title = document.createElement("span");
+    title.textContent = item.title;
+    const label = document.createElement("small");
+    label.textContent = item.tool === "reminder" ? "Reminder" : "Daily plan";
+    row.append(time, title, label);
+    li.append(row);
+    return li;
+  }));
+}
+
+function overview(data, plan) {
+  const { name, initials } = profileLabel(data.email);
+  byId("profile-name").textContent = name;
+  byId("initial").textContent = initials;
+  schedule = buildAgenda(data.tasks, data.reminders, plan?.slots);
+  displayToday();
+}
+
 async function load(initialConfig) {
   let data;
   try {
@@ -85,7 +130,9 @@ async function load(initialConfig) {
     byId("settings").close();
     byId("settings-email").textContent = "";
     connections.stop();
-    for (const id of ["account", "tasks", "memories", "reminders", "slots", "due", "unscheduled", "counts"]) {
+    schedule = [];
+    byId("notifications").removeAttribute("data-due");
+    for (const id of ["account", "initial", "profile-name", "agenda-list", "open-count", "slot-count", "reminder-count", "tasks", "memories", "reminders", "slots", "due", "unscheduled", "counts"]) {
       byId(id).replaceChildren();
     }
     byId("admin").hidden = true;
@@ -97,7 +144,7 @@ async function load(initialConfig) {
   byId("auth-shell").hidden = true;
   byId("workspace").hidden = false;
   byId("account").textContent = data.email;
-  items("tasks", data.tasks, (task) => `${task.title} · ${task.minutes} min · ${task.priority} · ${task.status}`, {
+  items("tasks", data.tasks, (task) => `${task.minutes} min · ${task.priority} priority · ${task.status}`, {
     label: (task) => task.status === "pending" ? "Complete" : "Reopen",
     execute: (task) => api(`/tasks/${task.id}`, "PATCH", { status: task.status === "pending" ? "completed" : "pending" }),
   });
@@ -105,26 +152,28 @@ async function load(initialConfig) {
     label: () => "Forget",
     execute: (memory) => api(`/memories/${memory.id}`, "DELETE"),
   });
-  items("reminders", data.reminders.filter((record) => !record.acknowledged), (record) => `${record.title} · ${localTime(record.due_at)}`, {
+  items("reminders", data.reminders.filter((record) => !record.acknowledged), (record) => localTime(record.due_at), {
     label: () => "Acknowledge",
     execute: (record) => api(`/reminders/${record.id}/acknowledge`, "POST"),
   });
   const plan = data.plans[0];
-  const now = new Date();
-  byId("day-date").textContent = now.toLocaleDateString(undefined, {weekday:"long",month:"long",day:"numeric"});
-  byId("greeting").textContent = now.getHours() < 12 ? "Good morning" : now.getHours() < 18 ? "Good afternoon" : "Good evening";
+  overview(data, plan);
   byId("open-count").textContent = data.open_count;
   byId("reminder-count").textContent = data.reminder_count;
   byId("slot-count").textContent = plan?.slots.length ?? 0;
-  items("slots", plan?.slots ?? [], (slot) => `${localTime(slot.start)} · ${slot.title}`);
-  byId("unscheduled").textContent = plan ? `${plan.unscheduled_task_ids.length} task(s) did not fit.` : "";
+  items("slots", plan?.slots ?? [], (slot) => localTime(slot.start) + " – " + new Date(slot.end).toLocaleTimeString([], {timeStyle:"short"}));
+  byId("unscheduled").textContent = plan?.unscheduled_task_ids.length ? `${plan.unscheduled_task_ids.length} task(s) did not fit.` : "";
   await Promise.all([showDue(), loadAdmin(), connections.load(), entering ? chat.refreshSidebar() : undefined]);
 }
 
 document.addEventListener("refresh-tools", run(load));
 async function showDue() {
   if (byId("workspace").hidden) return;
+  const version = workspaceVersion;
   const due = await api("/reminders/due");
+  if (version !== workspaceVersion || byId("workspace").hidden) return;
+  byId("notifications").toggleAttribute("data-due", !!due.length);
+  byId("notifications").setAttribute("aria-label", due.length ? `${due.length} reminders due` : "Open reminders");
   connections.alarm(due);
   byId("due").textContent = due.length ? `Due now: ${due.map((item) => item.title).join(", ")}` : "";
 }
@@ -137,7 +186,7 @@ async function loadAdmin() {
     const elements = Object.entries(counts).flatMap(([label, value]) => {
       const term = document.createElement("dt");
       const count = document.createElement("dd");
-      term.textContent = label;
+      term.textContent = label.replaceAll("_"," ");
       count.textContent = value;
       return [term, count];
     });
@@ -322,6 +371,15 @@ theme.addEventListener("change", () => {
   applyTheme(theme.value);
   try { localStorage.setItem("dave-workspace-theme", theme.value); } catch {}
 });
+
+byId("toggle-theme").onclick = () => {
+  const dark = theme.value === "Dark" || (theme.value === "System" && matchMedia("(prefers-color-scheme: dark)").matches);
+  theme.value = dark ? "Light" : "Dark";
+  theme.dispatchEvent(new Event("change"));
+};
+window.setInterval(() => {
+  if (!document.hidden && !byId("workspace").hidden && !byId("agenda-list").contains(document.activeElement)) displayToday();
+}, 60000);
 
 void run(async () => {
   const config = api("/preview/config").then(settings => {

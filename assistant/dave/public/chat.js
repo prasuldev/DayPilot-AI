@@ -15,14 +15,33 @@ export function setupChat(api, run) {
   let accountVersion = 0;
   let selectionVersion = 0;
 
-  function toggleSidebar(open) {
+  const smallScreen = matchMedia("(max-width: 760px)");
+  function setSidebar(open) {
     byId("workspace").dataset.sidebar = open ? "open" : "closed";
     sidebarToggle.setAttribute("aria-expanded", String(open));
+    byId("chat-sidebar").inert = !open;
+    if (smallScreen.matches && open) byId("close-sidebar").focus();
   }
+  function dismissSidebar() {
+    if (smallScreen.matches) setSidebar(false);
+  }
+  smallScreen.addEventListener("change", () => setSidebar(!smallScreen.matches));
+  setSidebar(!smallScreen.matches);
+  byId("close-sidebar").onclick = byId("sidebar-scrim").onclick = () => {
+    dismissSidebar();
+    sidebarToggle.focus();
+  };
 
   const tools = byId("tools-dialog");
   const nav = byId("tools-nav");
   const back = byId("open-tools");
+  function heading() {
+    const selected = !tools.hidden;
+    const title = conversations.find(item => item.id === current)?.title;
+    byId("chat-title").textContent = selected ? byId("tools-heading").textContent : title || (current ? "New chat" : "Overview");
+    byId("overview").setAttribute("aria-current", !selected && !current ? "page" : "false");
+    byId("chat-menu").hidden = !current || selected;
+  }
   function panel(key) {
     const selected = key && byId(key).closest("section");
     tools.hidden = back.hidden = !selected;
@@ -36,10 +55,18 @@ export function setupChat(api, run) {
     if (selected) {
       byId("tools-heading").textContent = selected.querySelector("h2").textContent;
       tools.scrollTop = 0;
-      toggleSidebar(false);
+      dismissSidebar();
       document.dispatchEvent(new Event("refresh-tools"));
     }
+    heading();
   }
+  byId("overview").onclick = run(() => open());
+  byId("notifications").onclick = () => panel("reminder");
+  byId("agenda-more").onclick = () => panel("plan");
+  byId("agenda-list").onclick = event => {
+    const row = event.target.closest("button[data-tool]");
+    if (row) panel(row.dataset.tool);
+  };
   nav.addEventListener("click", event => {
     const button = event.target.closest("button");
     if (button) panel(button.getAttribute("aria-pressed") === "true" ? null : button.dataset.panel);
@@ -53,11 +80,17 @@ export function setupChat(api, run) {
       button.type = "button";
       button.textContent = item.title;
       button.title = item.title;
-      if (item.id === current) button.setAttribute("aria-current", "true");
+      if (item.id === current && tools.hidden) button.setAttribute("aria-current", "true");
       button.addEventListener("click", run(() => open(item.id)));
       li.append(button);
       return li;
     }));
+    if (!byId("chat-list").children.length) {
+      const empty = document.createElement("li");
+      empty.className = "empty-list";
+      empty.textContent = filter ? "No matching chats" : "No conversations yet";
+      byId("chat-list").append(empty);
+    }
   }
 
   function message(role, body, sources = [], isError = false) {
@@ -119,10 +152,8 @@ export function setupChat(api, run) {
   }
 
   function showConversation({ scroll = true } = {}) {
-    const active = conversations.find((item) => item.id === current);
     const waiting = pending && pending.id === current;
-    byId("chat-title").textContent = active?.title || "New chat";
-    byId("chat-menu").hidden = !current;
+    heading();
     byId("empty-chat").hidden = Boolean(turns.length || waiting);
     byId("older-messages").hidden = !before;
     messages.replaceChildren(...turns.flatMap((turn) => [
@@ -135,7 +166,7 @@ export function setupChat(api, run) {
     }
     if (scroll) {
       const viewport = byId("chat-scroll");
-      viewport.scrollTop = viewport.scrollHeight;
+      viewport.scrollTop = byId("empty-chat").hidden ? viewport.scrollHeight : 0;
     }
     showList();
   }
@@ -155,7 +186,7 @@ export function setupChat(api, run) {
     before = null;
     status.textContent = "";
     byId("chat-menu").open = false;
-    toggleSidebar(false);
+    dismissSidebar();
     showConversation();
     if (!id) return;
     const result = await api(`/conversations/${id}`);
@@ -180,7 +211,7 @@ export function setupChat(api, run) {
     byId("chat-search").value = "";
     byId("chat-menu").open = false;
     for (const id of ["rename-dialog", "delete-dialog"]) byId(id).close();
-    toggleSidebar(false);
+    dismissSidebar();
     showConversation();
   }
 
@@ -248,11 +279,24 @@ export function setupChat(api, run) {
     prompt.focus();
   }));
   byId("chat-search").addEventListener("input", showList);
-  sidebarToggle.addEventListener("click", () => toggleSidebar(sidebarToggle.getAttribute("aria-expanded") !== "true"));
+  byId("search-toggle").onclick = () => {
+    const field = byId("chat-search");
+    field.hidden = !field.hidden;
+    byId("search-toggle").setAttribute("aria-expanded", String(!field.hidden));
+    if (field.hidden) { field.value = ""; showList(); }
+    else field.focus();
+  };
+  sidebarToggle.addEventListener("click", () => setSidebar(sidebarToggle.getAttribute("aria-expanded") !== "true"));
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && sidebarToggle.getAttribute("aria-expanded") === "true") {
-      toggleSidebar(false);
-      sidebarToggle.focus();
+    if (byId("workspace").hidden || document.querySelector("dialog[open]")) return;
+    if (event.altKey && event.key.toLowerCase() === "n" && !event.repeat) {
+      event.preventDefault();
+      byId("new-chat").click();
+    }
+    if (event.key === "Escape") {
+      if (!byId("chat-search").hidden && event.target === byId("chat-search")) byId("search-toggle").click();
+      else if (smallScreen.matches && sidebarToggle.getAttribute("aria-expanded") === "true") byId("close-sidebar").click();
+      else if (!tools.hidden) panel(null);
     }
   });
   prompt.addEventListener("keydown", (event) => {

@@ -30,18 +30,19 @@ export function setupConnections(api, run, submit) {
     const order=style==='male'
       ? [tone,'aman','eddy','reed','daniel','aaron','rishi','ryan','oliver','arthur','alex','andrew','brian','guy','male','david','tom','james','lee','evan','nathan']
       : ['samantha','ava','emma','aria','jenny','zoe','female','sonia','kate','karen','moira','zira','victoria','susan','fiona'];
-    const voices=(window.speechSynthesis?.getVoices?.()||[]).filter(v=>/^en/i.test(v.lang));
+    const voices=(window.speechSynthesis?.getVoices?.()||[]).filter(v=>/^en/i.test(v.lang) && v.localService!==false);
     const matches=[];
     for(const name of order){
       for(const voice of voices){
-        if(voice.localService!==false && voice.name.toLowerCase().split(/[^a-z]+/).includes(name) && !matches.includes(voice))matches.push(voice);
+        if(voice.name.toLowerCase().split(/[^a-z]+/).includes(name) && !matches.includes(voice))matches.push(voice);
       }
     }
-    return matches;
+    return [...new Set([...matches,...voices.filter(v=>v.default),...voices])];
   }
   document.addEventListener?.('dave-voice',event=>{
     if(!event.cancelable)return;
     event.preventDefault();
+    if(call)stopVoice();
     const status=el('call-status');
     speak(event.detail.text,name=>{status.textContent='Read aloud · '+name;},()=>{status.textContent='No matching voice could play. Check Settings → Browser voice.';});
   });
@@ -59,7 +60,8 @@ export function setupConnections(api, run, submit) {
     }
     updateVoiceButton();
     useBrowser=!s.available.voice || !s.email_verified;
-    if(!call && useBrowser && !el('call-status').textContent) el('call-status').textContent='Browser voice · Speech may be processed by your browser provider. Try “Read my tasks” or “Remind me to stretch in 10 minutes”.';
+    el('voice-call').title=useBrowser?'Hands-free voice chat · Say “Stop listening” to end':'Up to 500 output tokens per spoken reply';
+    if(!call && useBrowser && !el('call-status').textContent) el('call-status').textContent='Browser voice · Dave listens again after each reply. Your browser provider may process speech. Try “Read my tasks”.';
     el('connection-status').textContent = `Email ${s.email_verified ? 'verified' : 'not verified'} · Mobile ${s.phone_verified ? 'verified' : 'not verified'} · Google ${s.google_connected ? 'connected' : 'not connected'}. Available: ${Object.entries(s.available).filter(([,v]) => v).map(([k]) => k).join(', ') || 'No external providers connected yet'}.`;
     el('google-tools').hidden = !s.google_connected;
     el('connect-google').hidden = s.google_connected || !s.email_verified || !s.available.google;
@@ -250,8 +252,11 @@ export function setupConnections(api, run, submit) {
     silence();
     if(tone==='neural'&&style==='male'){
       window.speechSynthesis?.cancel();
-      return neural(text,++playback,done,failed);
+      return neural(text,++playback,done,reason=>deviceSpeech(text,done,()=>failed(reason)));
     }
+    deviceSpeech(text,done,failed);
+  }
+  function deviceSpeech(text,done,failed){
     const synth=window.speechSynthesis;
     if(!synth || !window.SpeechSynthesisUtterance){failed();return;}
     const id=++playback, preset=style;
@@ -273,11 +278,17 @@ export function setupConnections(api, run, submit) {
           reply.rate=preset==='male'?0.92:0.94;
           reply.volume=preset==='male'?0.65:0.80;
         }
-        reply.onend=()=>{if(playback===id)done(voice.name);};
-        reply.onerror=event=>{
-          if(!['canceled','interrupted'].includes(event?.error))play(index+1);
+        reply.onend=()=>{
+          reply.onend=reply.onerror=null;
+          if(playback===id)done(voice.name);
         };
-        synth.speak(reply);
+        reply.onerror=event=>{
+          reply.onend=reply.onerror=null;
+          if(playback!==id)return;
+          if(['canceled','interrupted'].includes(event?.error))failed();
+          else play(index+1);
+        };
+        try{synth.speak(reply);}catch{play(index+1);}
       }
       play(0);
     };
@@ -301,7 +312,7 @@ export function setupConnections(api, run, submit) {
     }
     label.append(voiceSelect);
     const info=document.createElement('small');
-    info.textContent='Uses matching English voices installed on this device.';
+    info.textContent='Uses another installed English voice if your choice is unavailable.';
     info.setAttribute('role','status');
     test.textContent='Preview voice';
     const toneLabel=document.createElement('label');
@@ -339,83 +350,140 @@ export function setupConnections(api, run, submit) {
       speak('Hi, I’m '+assistantName()+'. Take your time. How can I help today?',fallback=>{if(!call)info.textContent='Preview finished · '+(typeof fallback==='string'?fallback:name);},failed);
     };
   }
+  let setBrowserMuted;
   function browserVoice(signal) {
     const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
     const status=el('call-status'), button=el('voice-call');
     if(!Recognition) throw new Error('Browser speech recognition unavailable. Open Dave in Chrome or Safari and allow microphone access.');
-    const mic=new Recognition();
-    window.speechSynthesis?.cancel();
-    mic.interimResults=true;
-    mic.lang='en-US';
-    button.textContent='Stop listening';
+    button.textContent='End voice chat';
     button.setAttribute('aria-pressed','true');
-    el('dictate').disabled=true;
-    let heard=false, retries=0, retryTimer, silent=false;
-    function listen(){
-      if(signal.aborted)return;
-      silent=false;
-      try { mic.start(); }
-      catch(error){finish('Could not start speech recognition. '+error.message);}
-    }
-    function retry(){
-      if(heard||signal.aborted||retryTimer)return;
-      if(retries>=2){
-        finish('No speech received. Check microphone access. If this is an in-app browser, open Dave directly in Chrome and try again.');
-        return;
-      }
-      status.textContent='No speech yet. Restarting microphone…';
-      retryTimer=setTimeout(()=>{retryTimer=null;listen();},500*++retries);
-    }
-    signal.addEventListener('abort',()=>{
+    mute.hidden=false;
+    let mic, retryTimer, deadline, retries=0, networkErrors=0;
+    let muted=false, replying=false, local=false, lastReply='';
+    // Each attempt owns its callbacks. Late end/error events must not revive it.
+    function releaseMic(){
       clearTimeout(retryTimer);
-      mic.onstart=null;
-      mic.onresult=mic.onerror=mic.onend=null;
-      try{mic.abort();}catch{}
-      window.speechSynthesis?.cancel();
-      el('dictate').disabled=false;
-    },{once:true});
+      if(!mic)return;
+      const previous=mic;
+      mic=null;
+      previous.onstart=previous.onresult=previous.onerror=previous.onend=null;
+      try{previous.abort();}catch{}
+    }
     function finish(message){
       if(signal.aborted)return;
       stopVoice();
       status.textContent=message;
-      if(!heard)button.textContent='Retry microphone';
+    }
+    const limit=setTimeout(()=>finish('Voice chat ended after 10 minutes.'),600000);
+    signal.addEventListener('abort',()=>{
+      clearTimeout(limit);
+      clearTimeout(deadline);
+      releaseMic();
+      setBrowserMuted=null;
+      window.speechSynthesis?.cancel();
+    },{once:true});
+    function beginTurn(delay=0){
+      if(signal.aborted || replying || muted)return;
+      retries=networkErrors=0;
+      deadline=setTimeout(()=>finish('No speech for 30 seconds. Start voice chat to try again.'),30000);
+      if(delay)retryTimer=setTimeout(listen,delay);
+      else listen();
+    }
+    setBrowserMuted=value=>{
+      muted=value;
+      if(replying)return;
+      if(muted){
+        clearTimeout(deadline);
+        releaseMic();
+        status.textContent='Microphone muted. Unmute to continue.';
+      }else beginTurn();
+    };
+    function retry(message){
+      releaseMic();
+      status.textContent=message;
+      retryTimer=setTimeout(listen,Math.min(3000,500*++retries));
+    }
+    function listen(){
+      if(signal.aborted || muted || replying)return;
+      try{
+        const input=mic=new Recognition();
+        input.interimResults=true;
+        input.lang='en-US';
+        if(local)input.processLocally=true;
+        const active=()=>mic===input && !signal.aborted;
+        input.onstart=()=>{
+          if(!active())return;
+          const lead=local?'Listening on this device…':'Listening…';
+          status.textContent=lead+' '+(lastReply || 'Try “Read my tasks” or “What time is it?”');
+        };
+        input.onend=()=>{
+          if(active())retry('Waiting for speech…');
+        };
+        input.onerror=async ({error})=>{
+          if(!active())return;
+          if(error==='no-speech'||error==='aborted')return retry('Waiting for speech…');
+          if(error==='network' && !local && ++networkErrors<=2){
+            // An installed language pack can work even when the network service fails.
+            input.onend=null;
+            if(Recognition.available && 'processLocally' in input){
+              try{
+                const result=await Recognition.available({langs:['en-US'],processLocally:true});
+                if(active() && result==='available')local=true;
+              }catch{ /* The browser may disallow checking local language packs. */ }
+            }
+            if(active())retry(local?'Switching to on-device speech…':'Reconnecting to browser speech…');
+            return;
+          }
+          finish(({
+            'not-allowed':'Microphone blocked. Allow microphone access for Dave and try again.',
+            'service-not-allowed':'Speech recognition is blocked. Open Dave directly in Chrome or Safari.',
+            'audio-capture':'No microphone available. Check the input device and microphone permissions.',
+            'network':'Speech service unavailable. Check your connection or open Dave directly in Chrome.'
+          })[error]||'Speech recognition stopped: '+error);
+        };
+        input.onresult=event=>{
+          if(!active())return;
+          const result=event.results[event.resultIndex??0];
+          const words=result?.[0]?.transcript?.trim();
+          if(!words)return;
+          status.textContent='Heard “'+words+'”';
+          if(result.isFinal===false)return;
+          replying=true;
+          clearTimeout(deadline);
+          releaseMic();
+          void answer(words);
+        };
+        status.textContent='Starting microphone… Allow access if prompted.';
+        input.start();
+      }catch(error){
+        if(error.name==='InvalidStateError' && retries<2)return retry('Restarting microphone…');
+        finish('Could not start speech recognition. '+error.message);
+      }
     }
     function say(message){
       if(signal.aborted)return;
+      clearTimeout(deadline);
+      deadline=setTimeout(()=>finish('Playback timed out. Check Preview voice in Settings.'),180000);
       status.textContent=message;
-      button.textContent='Stop reading';
-      speak(message,()=>finish(message),()=>finish(message+' · Audio unavailable. Try Test speaker.'));
+      speak(message,()=>{
+        if(signal.aborted)return;
+        clearTimeout(deadline);
+        replying=false;
+        lastReply=message.length>120?message.slice(0,117)+'…':message;
+        if(muted)status.textContent='Microphone muted. Unmute to continue.';
+        else beginTurn(350);
+      },()=>finish(message+' · Audio unavailable. Try Preview voice in Settings.'));
     }
-    mic.onstart=()=>{status.textContent='Listening… Say “Read my tasks” or “What time is it?”';};
-    mic.onerror=e=>{
-      if(e.error==='no-speech'){silent=true;retry();return;}
-      finish(({
-      'not-allowed':'Microphone blocked. Allow microphone access for Dave or open the site in Chrome.',
-      'service-not-allowed':'Speech recognition is blocked in this browser. Try Chrome.',
-      'audio-capture':'No microphone available. Check the input device and microphone permissions.',
-      'network':'Browser speech service cannot connect. Try opening Dave directly in Chrome.',
-      'no-speech':'No speech detected. Check your microphone and try again.'
-    })[e.error]||'Speech recognition stopped: '+e.error);
-    };
-    mic.onend=()=>{if(!silent)retry();};
-    mic.onresult=async event=>{
-      if(heard||signal.aborted)return;
-      const result=event.results[event.resultIndex??0];
-      const words=result[0].transcript.trim();
-      status.textContent='Heard “'+words+'”';
-      if(result.isFinal===false)return;
-      heard=true;
-      clearTimeout(retryTimer);
-      mic.onerror=null;
+    async function answer(words){
       try{
         const query=words.replace(/[.!?]+$/,'');
+        if(/^(?:stop listening|end voice chat|goodbye (?:dave|andria))$/i.test(query))return finish('Voice chat ended.');
+        deadline=setTimeout(()=>finish('Question timed out. Please retry.'),60000);
         if(/^(hi|hey|hello)( (?:dave|andria|andrea))?$|can you hear me/i.test(query))return say('Hi, I can hear you. Would you like me to read your tasks or reminders?');
         if(/what time is it|current time|time now/i.test(query))return say(new Date().toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}));
         if(/what day is it|today.s date/i.test(query))return say(new Date().toLocaleDateString('en-US',{dateStyle:'full'}));
         const action=command(words);
         if(!action){
-          clearTimeout(timeout);
-          timeout=setTimeout(()=>finish('Question timed out. Please retry.'),60000);
           status.textContent='Thinking…';
           const fields=el('question').elements;
           if(aiReady){
@@ -451,10 +519,8 @@ export function setupConnections(api, run, submit) {
           data.reminders.filter(t=>!t.acknowledged).map(t=>t.title+' at '+fmt(t.due_at));
         say(rows.length?rows.slice(0,5).join('. ').slice(0,450):'No entries in your '+action.list+'.');
       }catch(error){finish(error.message);}
-    };
-    status.textContent='Starting microphone… Allow access if prompted.';
-    timeout=setTimeout(()=>finish('Voice timed out. Check microphone permissions or try Chrome.'),30000);
-    listen();
+    }
+    beginTurn();
   }
   let call;
   const mute = el('voice-mute');
@@ -463,6 +529,7 @@ export function setupConnections(api, run, submit) {
     stream?.getAudioTracks().forEach(track => { track.enabled = !muted; });
     mute.setAttribute('aria-pressed', String(muted));
     mute.textContent = muted ? 'Unmute' : 'Mute';
+    setBrowserMuted?.(muted);
   };
   function stopVoice() {
     playback++;silence();
@@ -481,15 +548,26 @@ export function setupConnections(api, run, submit) {
   }
   el('voice-call').onclick=run(async()=>{
     if(call) { stopVoice(); el('call-status').textContent='Microphone stopped.'; return; }
+    if(el('dictate').disabled){el('call-status').textContent='Finish dictation before starting voice chat.';return;}
+    playback++;
+    silence();
+    window.speechSynthesis?.cancel();
     const attempt = call = new AbortController();
     const {signal} = attempt;
+    const dictate=el('dictate'), wasHidden=dictate.hidden;
+    dictate.hidden=dictate.disabled=true;
+    signal.addEventListener('abort',()=>{
+      dictate.disabled=false;
+      dictate.hidden=wasHidden;
+    },{once:true});
     el('voice-call').textContent='Cancel call';
     el('call-status').textContent='Connecting voice…';
     try {
-    if(useBrowser) return browserVoice(signal);
-    const status=await api('/integrations/status','GET',undefined,signal);
-    if(signal.aborted) return;
-    if(!status.available.voice || !status.email_verified) return browserVoice(signal);
+      if(useBrowser) return browserVoice(signal);
+      const status=await api('/integrations/status','GET',undefined,signal);
+      if(signal.aborted) return;
+      aiReady=!!status.available.ai;
+      if(!status.available.voice || !status.email_verified) return browserVoice(signal);
 
       if(!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) throw new Error('Voice needs a supported browser on HTTPS.');
       const input=await navigator.mediaDevices.getUserMedia({audio:true});
@@ -517,10 +595,22 @@ export function setupConnections(api, run, submit) {
         }
         if(message.type==='error') el('call-status').textContent=message.error?.message || 'Voice provider error.';
       };
+      let reconnectTimer;
+      signal.addEventListener('abort',()=>clearTimeout(reconnectTimer),{once:true});
+      function lostConnection(){
+        if(signal.aborted)return;
+        stopVoice();
+        el('call-status').textContent='Voice connection lost. Try calling again.';
+      }
       peer.onconnectionstatechange=()=>{
+        clearTimeout(reconnectTimer);
         if(signal.aborted) return;
         if(peer.connectionState==='connected') el('call-status').textContent='Connected — speak naturally. Dave’s voice is AI-generated. Up to 500 output tokens per reply. This call ends after 10 minutes.';
-        if(['failed','closed','disconnected'].includes(peer.connectionState)) stopVoice();
+        if(peer.connectionState==='disconnected'){
+          el('call-status').textContent='Voice disconnected. Reconnecting…';
+          reconnectTimer=setTimeout(lostConnection,10000);
+        }
+        if(['failed','closed'].includes(peer.connectionState)) lostConnection();
       };
       const offer=await peer.createOffer();
       if(signal.aborted) return;
@@ -559,6 +649,12 @@ export function setupConnections(api, run, submit) {
     if(audioContext) {void audioContext.close();audioContext=null;}
   }
   window.addEventListener('pagehide',stopVoice);
+  document.addEventListener?.('visibilitychange',()=>{
+    if(document.hidden && call && !peer) {
+      stopVoice();
+      el('call-status').textContent='Voice chat stopped when you left this tab.';
+    }
+  });
   const token=new URLSearchParams(location.search).get('unsubscribe');
   if(token) {
     el('unsubscribe-dialog').showModal();
