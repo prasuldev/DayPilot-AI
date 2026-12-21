@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 
 from .db import Base, ChatTurn, Conversation, LoginSession, Memory, Personalization, Plan, Reminder, Task, User
 from .intelligence import IntelligenceUnavailable, ask_openai
+from .knowledge import UNAVAILABLE, local_answer, topic_for
 from .personalization import Profile, personalized_question, read_profile
 from .scheduling import allocate
 from .recovery import install_recovery
@@ -75,6 +76,7 @@ class MemoryInput(BaseModel):
 
 
 class QuestionInput(BaseModel):
+    lookup_wikipedia: bool = Field(default=False, strict=True)
     message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
     search_web: bool = False
     include_saved_memory: bool = False
@@ -229,7 +231,13 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
         return {"id": conversation.id, "title": conversation.title or "New chat", "updated_at": conversation.updated_at}
 
     def turn_data(turn):
-        return {**serialize(turn, "prompt", "answer", "error"), "sources": json.loads(turn.sources)}
+        data = {**serialize(turn, "prompt", "answer", "error"), "sources": json.loads(turn.sources)}
+        if turn.error == UNAVAILABLE:
+            try:
+                data["suggested_topic"] = topic_for(turn.prompt)
+            except IntelligenceUnavailable:
+                pass
+        return data
 
     def recent_memories(db, user, enabled):
         if not enabled:
@@ -404,8 +412,11 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
             raise HTTPException(422, "Invalid or oversized temporary voice history.")
         limit(db, user.id, "ai", 60)
         api_key, model = model_config()
-        if not api_key or not model:
-            raise HTTPException(503, "Dave's AI provider has not been connected.")
+        if data.lookup_wikipedia or not (api_key and model):
+            try:
+                return await local_answer(data, data.history)
+            except IntelligenceUnavailable as error:
+                raise HTTPException(503, str(error)) from error
         memory = recent_memories(db, user, data.include_saved_memory)
         try:
             question = personalized_question(db, user, data.message, spoken=data.spoken)
@@ -465,9 +476,10 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
             .order_by(ChatTurn.id.desc()).limit(6)
         ))
         history = [(turn.prompt, turn.answer) for turn in reversed(prior)]
-        memory = recent_memories(db, user, data.include_saved_memory)
         limit(db, user.id, "ai", 60)
         api_key, model = model_config()
+        cloud = api_key and model and not data.lookup_wikipedia
+        memory = recent_memories(db, user, bool(cloud) and data.include_saved_memory)
         turn = ChatTurn(conversation_id=conversation.id, prompt=data.message)
         if not conversation.title:
             conversation.title = " ".join(data.message.split())[:95]
@@ -477,17 +489,17 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
         turn_id = turn.id
         db.commit()
 
-        if api_key and model:
-            try:
+        try:
+            if cloud:
                 question = personalized_question(db, user, data.message)
                 result = await ask_openai(question, memory=memory, search_web=data.search_web,
                                           api_key=api_key, model=model, history=history)
-            except IntelligenceUnavailable as error:
-                answer, sources, message = None, [], str(error)
             else:
-                answer, sources, message = result["answer"], result["sources"], None
+                result = await local_answer(data, history)
+        except IntelligenceUnavailable as error:
+            answer, sources, message = None, [], str(error)
         else:
-            answer, sources, message = None, [], "Dave’s AI provider is not connected. Your message was saved."
+            answer, sources, message = result["answer"], result["sources"], None
 
         turn = db.get(ChatTurn, turn_id, populate_existing=True)
         if turn is None:

@@ -230,7 +230,7 @@
           <label class="sr-only" for="prompt">Message Dave</label>
           <textarea id="prompt" name="message" placeholder="Ask Dave anything…" maxlength="4000" required rows="2"></textarea>
           <div class="composer-actions">
-            <label class="chip" title="Search web"><input name="search" type="checkbox"><svg class="i i-globe" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20m-10-10q-9 10 0 20 9-10 0-20"/></svg><span>Search web</span></label>
+            <label class="chip" title="Search web"><input name="search" type="checkbox"><svg class="i i-globe" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20m-10-10q-9 10 0 20 9-10 0-20"/></svg><span id="lookup-label">Search web</span></label>
             <label class="chip" title="Include saved memory"><input name="memory" type="checkbox"><svg class="i i-memory" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg><span>Memory</span></label>
             <span class="spacer"></span>
             <button id="dictate" type="button" class="icon-button" hidden aria-label="Dictate" title="Dictate a message"><svg class="i i-mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0ZM5 10v1a7 7 0 0 0 14 0v-1M12 18v4"/></svg></button>
@@ -239,6 +239,7 @@
             <button id="send-message" type="submit" aria-label="Send message"><svg class="i i-up" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
           </div>
         </form>
+        <p id="lookup-note" hidden role="status">Only the next topic goes to Wikipedia. Leave out private details.</p>
         <p id="chat-status" role="status"></p>
         <p id="call-status" role="status"></p><audio id="voice-audio" autoplay></audio>
         <small class="sr-only" id="voice-note" hidden>Dictation uses your browser’s speech recognition service.</small>

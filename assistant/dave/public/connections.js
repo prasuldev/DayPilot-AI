@@ -74,6 +74,19 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     if (action) await action();
   });
   let useBrowser=false, aiReady=false, style='male';
+  const composer=el('question');
+  function configureLookup(){
+    const search=composer.elements?.search;
+    if(!search || !composer.dataset)return;
+    const label=el('lookup-label');
+    const mode=aiReady?'web':'wikipedia';
+    if(composer.dataset.lookup!==mode)search.checked=false;
+    composer.dataset.lookup=mode;
+    label.textContent=aiReady?'Search web':'Wikipedia';
+    label.parentElement.title=aiReady?'Search web':'Look up the next topic on Wikipedia';
+    search.onchange=()=>{el('lookup-note').hidden=aiReady || !search.checked;};
+    search.onchange();
+  }
   let statusVersion=0;
   const assistantName=()=>style==='female'?'Andria':'Dave';
   function updateVoiceButton(){
@@ -128,13 +141,14 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     const s = await api('/integrations/status');
     if(version!==statusVersion)return;
     aiReady=!!s.available.ai;
+    configureLookup();
     useBrowser=!s.available.voice || !s.email_verified;
     el('app-google').textContent=s.google_connected?'Connected':s.available.google?'Not connected':'Unavailable on this server';
     el('security-email').textContent=s.email_verified?'Verified':'Not verified';
     el('security-phone').textContent=el('app-mobile').textContent=s.phone_verified?'Verified':s.phone_verification_pending?'Code pending':'Not verified';
     el('app-line').textContent=s.reception.ready?
       'Calls '+(s.reception.calls?'on':'off')+' · WhatsApp '+(s.reception.whatsapp?'on':'off'):'No active line';
-    el('app-model').textContent=(aiReady?'Text AI configured':'Text AI unavailable')+' · '+(useBrowser?'Browser voice':'Realtime voice configured');
+    el('app-model').textContent=(aiReady?'Text AI configured':'Calculations and optional Wikipedia lookup · Cloud AI off')+' · '+(useBrowser?'Browser voice':'Realtime voice configured');
     el('voice-scope').textContent=useBrowser?
       'Browser chat and read-aloud use your voice settings. If a voice is unavailable, Dave tries another installed English voice.':
       'Realtime calls use the selected delivery on your next call. Voice choice and speed apply to preview, browser speech and read-aloud.';
@@ -656,6 +670,12 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     async function answer(words, request){
       try{
         const query=normalizeSpeech(words);
+        const fields=el('question').elements;
+        const wiki=!aiReady && !!fields?.search?.checked;
+        if(wiki){
+          fields.search.checked=false;
+          el('lookup-note').hidden=true;
+        }
         if(/^(?:stop listening|end voice chat|goodbye (?:dave|andria))$/i.test(query))return finish('Voice chat ended.');
         deadline=setTimeout(()=>finish('Question timed out. Please retry.'),60000);
         if(/^(repeat( that)?|say that again)$/i.test(query))return say(previous || 'Ask me a question first.',lastSources);
@@ -669,18 +689,19 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
         showSources();
         if(!action){
           status.textContent='Thinking…';
-          const fields=el('question').elements;
-          const search=fields.search.checked, memory=fields.memory.checked;
+          const search=wiki || fields.search.checked, memory=fields.memory.checked;
           const history=context.read(search,memory);
-          if(aiReady){
+          if(aiReady || search){
             const result=await api('/intelligence/ask','POST',{message:words,spoken:true,history,
-              search_web:search,include_saved_memory:memory},request);
+              search_web:aiReady && search,lookup_wikipedia:wiki,include_saved_memory:aiReady && memory},request);
             if(request.aborted)return;
             context.remember(words,result.answer);
             return say(result.answer,result.sources);
           }
           const model=window.LanguageModel;
-          if(!search && !memory && model?.availability && await model.availability()==='available'){
+          const math=/\d\s*[+*/×÷%−-]|\b(plus|minus|times|divided|percent|double|triple|multiply|convert|calculate|add|subtract)\b|\d\s*[a-z]+\s+(to|in|into)\s+[a-z]+$/i.test(query);
+          if(!memory && !math
+              && model?.availability && await model.availability()==='available'){
             if(request.aborted)return;
             const session=await model.create({signal:request});
             try{
@@ -694,8 +715,16 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
             finally{session.destroy();}
           }
           if(request.aborted)return;
-          if(!el('prompt').value)el('prompt').value=words;
-          return say('General AI is unavailable here. Connect an AI provider to answer this question.');
+          try{
+            const result=await api('/intelligence/ask','POST',{message:words,spoken:true,history},request);
+            if(request.aborted)return;
+            context.remember(words,result.answer);
+            return say(result.answer,result.sources);
+          }catch(error){
+            if(request.aborted || error.status!==503)throw error;
+            if(!el('prompt').value)el('prompt').value=words;
+            return say(error.message);
+          }
         }
         if(action.path){
           stopVoice();
@@ -777,6 +806,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
       const status=await api('/integrations/status','GET',undefined,signal);
       if(signal.aborted) return;
       aiReady=!!status.available.ai;
+      configureLookup();
       if(!status.available.voice || !status.email_verified) return browserVoice(signal);
 
       if(!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) throw new Error('Voice needs a supported browser on HTTPS.');
@@ -972,6 +1002,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     for(const id of ['security-email','security-phone','app-google','app-mobile','app-line','app-model'])el(id).textContent='';
     el('mic-result').textContent='Six-second input check. No audio is saved or sent.';
     useBrowser=false; aiReady=false; style='male'; stopVoice(); alarmed.clear(); pendingAction=null; pendingCancel=null;
+    configureLookup();
     el('action-review').close();
     inboxVersion++;
     for(const item of document.querySelectorAll('.connections details')) item.open=false;

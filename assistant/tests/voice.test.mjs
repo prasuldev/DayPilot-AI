@@ -363,6 +363,47 @@ test('realtime interruption, approval, replay and disconnect respect call bounda
   assert.ok(track.stopped);
 });
 
+test('browser voice answers calculations without cloud AI and follows up',async t=>{
+  const calls=[];
+  const f=await browserFixture(t,async(path,method,data)=>{
+    calls.push({path,data});
+    return {answer:calls.length===1?'5 + 3 = 8.':'8 * 2 = 16.',sources:[]};
+  });
+  f.inputs[0].hear('What is five plus three?');
+  await settled();
+  assert.equal(calls[0].path,'/intelligence/ask');
+  assert.equal(calls[0].data.spoken,true);
+  assert.ok(!calls[0].data.lookup_wikipedia);
+  f.replies.at(-1).onend();
+  t.mock.timers.tick(350);
+  f.inputs[1].hear('Double that');
+  await settled();
+  assert.equal(calls[1].data.history[0][1],'5 + 3 = 8.');
+  await f.button.onclick();
+});
+
+test('voice Wikipedia switch authorizes just one topic and excludes memory',async t=>{
+  const calls=[];
+  const f=await browserFixture(t,async(path,method,data)=>{
+    calls.push(data);
+    return {answer:'An example.',sources:[]};
+  });
+  const fields=f.el('question').elements;
+  fields.memory.checked=fields.search.checked=true;
+  f.inputs[0].hear('What is photosynthesis?');
+  await settled();
+  assert.equal(calls[0].lookup_wikipedia,true);
+  assert.equal(calls[0].include_saved_memory,false);
+  assert.equal(fields.search.checked,false);
+  f.replies.at(-1).onend();
+  t.mock.timers.tick(350);
+  f.inputs[1].hear('What is light?');
+  await settled();
+  assert.ok(!calls[1].lookup_wikipedia);
+  assert.deepEqual(calls[1].history,[]);
+  await f.button.onclick();
+});
+
 test('general topics stay out of workspace commands and spoken follow-ups carry context',async t=>{
   const calls=[];
   const {inputs,replies,button}=await browserFixture(t,async(path,method,data)=>{

@@ -93,7 +93,7 @@ export function setupChat(api, run, preferences) {
     }
   }
 
-  function message(role, body, sources = [], isError = false) {
+  function message(role, body, sources = [], isError = false, topic = null) {
     const li = document.createElement("li");
     li.className = `message message-${role}${isError ? " message-error" : ""}`;
     const name = document.createElement("strong");
@@ -101,8 +101,17 @@ export function setupChat(api, run, preferences) {
     name.textContent = role === "user" ? "You" : "Dave";
     const content = document.createElement("p");
     content.className = "message-body";
-    content.textContent = body;
+    content.textContent = topic ? "I can check Wikipedia. Only the topic below will be sent." : body;
     li.append(name, content);
+    if (topic) {
+      const lookup = document.createElement("button");
+      lookup.type = "button";
+      lookup.className = "subtle lookup-topic";
+      lookup.textContent = "Look up “" + topic + "” on Wikipedia";
+      lookup.disabled = Boolean(pending);
+      lookup.onclick = run(() => sendMessage(null, topic));
+      li.append(lookup);
+    }
     if (sources.length) {
       const links = document.createElement("ul");
       links.className = "citations";
@@ -158,7 +167,7 @@ export function setupChat(api, run, preferences) {
     byId("older-messages").hidden = !before;
     messages.replaceChildren(...turns.flatMap((turn) => [
       message("user", turn.prompt),
-      message("assistant", turn.answer ?? turn.error ?? "A reply has not been saved.", turn.sources, !turn.answer),
+      message("assistant", turn.answer ?? turn.error ?? "A reply has not been saved.", turn.sources, !turn.answer, turn.suggested_topic),
     ]));
     const latest = turns.at(-1);
     if (waiting && !(latest?.prompt === pending.text && !latest.answer && !latest.error)) {
@@ -179,6 +188,10 @@ export function setupChat(api, run, preferences) {
   }
 
   async function open(id = null) {
+    if (composer.dataset.lookup === "wikipedia") {
+      composer.elements.search.checked = false;
+      composer.elements.search.dispatchEvent(new Event("change"));
+    }
     panel(null);
     const version = ++selectionVersion;
     current = id;
@@ -215,12 +228,18 @@ export function setupChat(api, run, preferences) {
     showConversation();
   }
 
-  composer.addEventListener("submit", run(async (event) => {
-    event.preventDefault();
+  composer.addEventListener("submit", run(sendMessage));
+  async function sendMessage(event, topic = null) {
+    event?.preventDefault();
     if (pending) return;
     const data = new FormData(composer);
-    const text = data.get("message").trim();
+    const text = topic ?? data.get("message").trim();
     if (!text) return;
+    const wiki = Boolean(topic || (data.has("search") && composer.dataset.lookup === "wikipedia"));
+    if (wiki && composer.dataset.lookup === "wikipedia") {
+      composer.elements.search.checked = false;
+      composer.elements.search.dispatchEvent(new Event("change"));
+    }
 
     panel(null);
     const version = accountVersion;
@@ -229,7 +248,7 @@ export function setupChat(api, run, preferences) {
     const fresh = !id;
     sendButton.disabled = true;
     pending = { id, text };
-    prompt.value = "";
+    if (!topic) prompt.value = "";
     status.textContent = "";
     showConversation();
     try {
@@ -245,14 +264,15 @@ export function setupChat(api, run, preferences) {
         }
       }
       const result = await api(`/conversations/${id}/turns`, "POST", {
-        message: text, search_web: data.has("search"), include_saved_memory: data.has("memory"),
+        message: text, search_web: !wiki && data.has("search"), include_saved_memory: !wiki && data.has("memory"),
+        lookup_wikipedia: wiki,
       });
       if (version !== accountVersion) return;
       if (id === current) {
         const position = turns.findIndex((turn) => turn.id === result.id);
         if (position === -1) turns.push(result);
         else turns[position] = result;
-        status.textContent = result.error ?? "";
+        status.textContent = result.suggested_topic ? "" : result.error ?? "";
       }
       const item = conversations.find(entry => entry.id === id);
       if (item) {
@@ -271,7 +291,7 @@ export function setupChat(api, run, preferences) {
         showConversation();
       }
     }
-  }));
+  }
 
   byId("new-chat").addEventListener("click", run(async () => {
     prompt.value = "";
