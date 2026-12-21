@@ -1,6 +1,12 @@
 // The generic module can route speaker files through Node fs in a browser worker.
-import { KokoroTTS } from 'https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js';
 import { relaxedPauses } from './speech-pauses.js';
+async function loadModel(){
+  // Start inside the worker so its dedicated policy governs the library download.
+  const { KokoroTTS }=await import('https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js');
+  return KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX',{
+    dtype:'q8',device:'wasm',progress_callback:progress
+  });
+}
 let model;
 let currentId;
 let lastPreview;
@@ -20,9 +26,7 @@ self.onmessage=async ({data:{id,text,voice='am_fenrir',speed=0.94,soft=false,pre
       self.postMessage({id,samples:lastPreview.samples,rate:lastPreview.rate});
       return;
     }
-    model ||= KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX',{
-      dtype:'q8',device:'wasm',progress_callback:progress
-    });
+    model ||= loadModel();
     const tts=await model;
     if(id!==currentId)return;
     self.postMessage({id,generating:true});
