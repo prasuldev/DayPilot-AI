@@ -26,8 +26,9 @@ from sqlalchemy import create_engine, func, select, delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .db import Base, ChatTurn, Conversation, LoginSession, Memory, Plan, Reminder, Task, User
+from .db import Base, ChatTurn, Conversation, LoginSession, Memory, Personalization, Plan, Reminder, Task, User
 from .intelligence import IntelligenceUnavailable, ask_openai
+from .personalization import Profile, personalized_question, read_profile
 from .scheduling import allocate
 from .recovery import install_recovery
 from .integrations import install, limit
@@ -77,6 +78,15 @@ class QuestionInput(BaseModel):
     message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
     search_web: bool = False
     include_saved_memory: bool = False
+
+
+VoiceText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+
+
+class DirectQuestion(QuestionInput):
+    # Browser calls are temporary. Never accept arbitrary model roles or tool output.
+    spoken: bool = Field(default=False, strict=True)
+    history: list[tuple[VoiceText, VoiceText]] = Field(default_factory=list, max_length=6)
 
 
 class ConversationTitle(BaseModel):
@@ -273,6 +283,41 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
         response.delete_cookie(COOKIE, secure=secure, httponly=True, samesite="strict")
         return {"signed_out": True}
 
+    @app.put("/account/profile")
+    def save_profile(data: Profile, user: User = Depends(current_user), db: Session = Depends(database)):
+        db.merge(Personalization(user_id=user.id, preferences=data.model_dump_json()))
+        db.commit()
+        return data
+
+    @app.get("/account/sessions")
+    def active_sessions(user: User = Depends(current_user), db: Session = Depends(database)):
+        return {"active": db.scalar(select(func.count()).select_from(LoginSession).where(
+            LoginSession.user_id == user.id, LoginSession.expires > int(time.time())))}
+
+    @app.delete("/account/sessions/others", status_code=204)
+    def revoke_others(request: Request, user: User = Depends(current_user), db: Session = Depends(database)):
+        db.execute(delete(LoginSession).where(LoginSession.user_id == user.id,
+                   LoginSession.token_hash != token_digest(request.cookies[COOKIE])))
+        db.commit()
+
+    @app.post("/account/export")
+    def export_workspace(user: User = Depends(current_user), db: Session = Depends(database)):
+        def owned_rows(model):
+            return db.scalars(select(model).where(model.user_id == user.id).order_by(model.id))
+
+        chats = {c.id: {**conversation_summary(c), "turns": []} for c in owned_rows(Conversation)}
+        for turn in db.scalars(select(ChatTurn).join(Conversation).where(
+                Conversation.user_id == user.id).order_by(ChatTurn.id)):
+            if turn.conversation_id in chats:
+                chats[turn.conversation_id]["turns"].append(turn_data(turn))
+        return {
+            "email": user.email, "profile": read_profile(db, user), "chats": list(chats.values()),
+            "tasks": [serialize(t, "title", "minutes", "priority", "deadline", "status") for t in owned_rows(Task)],
+            "memories": [serialize(m, "text") for m in owned_rows(Memory)],
+            "reminders": [serialize(r, "title", "due_at", "acknowledged") for r in owned_rows(Reminder)],
+            "plans": [{"id": p.id, "created_at": p.created_at, **json.loads(p.content)} for p in owned_rows(Plan)],
+        }
+
     @app.get("/workspace")
     def workspace(user: User = Depends(current_user), db: Session = Depends(database)):
         def latest(model):
@@ -280,6 +325,7 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
 
         return {
             "email": user.email,
+            "profile": read_profile(db, user),
             "open_count": db.scalar(select(func.count()).select_from(Task).where(
                 Task.user_id == user.id, Task.status == "pending")),
             "reminder_count": db.scalar(select(func.count()).select_from(Reminder).where(
@@ -353,15 +399,18 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
         return serialize(record, "acknowledged")
 
     @app.post("/intelligence/ask")
-    async def ask(data: QuestionInput, user: User = Depends(current_user), db: Session = Depends(database)):
+    async def ask(data: DirectQuestion, user: User = Depends(current_user), db: Session = Depends(database)):
+        if data.history and (not data.spoken or sum(len(q) + len(a) for q, a in data.history) > 8000):
+            raise HTTPException(422, "Invalid or oversized temporary voice history.")
         limit(db, user.id, "ai", 60)
         api_key, model = model_config()
         if not api_key or not model:
             raise HTTPException(503, "Dave's AI provider has not been connected.")
         memory = recent_memories(db, user, data.include_saved_memory)
         try:
-            return await ask_openai(data.message, memory=memory, search_web=data.search_web,
-                                    api_key=api_key, model=model)
+            question = personalized_question(db, user, data.message, spoken=data.spoken)
+            return await ask_openai(question, memory=memory, search_web=data.search_web,
+                                    api_key=api_key, model=model, history=data.history, spoken=data.spoken)
         except IntelligenceUnavailable as error:
             raise HTTPException(502, str(error)) from error
 
@@ -430,7 +479,8 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
 
         if api_key and model:
             try:
-                result = await ask_openai(data.message, memory=memory, search_web=data.search_web,
+                question = personalized_question(db, user, data.message)
+                result = await ask_openai(question, memory=memory, search_web=data.search_web,
                                           api_key=api_key, model=model, history=history)
             except IntelligenceUnavailable as error:
                 answer, sources, message = None, [], str(error)

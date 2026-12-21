@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {setupConnections} from '../dave/public/connections.js';
+import {command, normalizeSpeech, reminderDialogue, spokenText, voiceContext} from '../dave/public/voice-dialogue.js';
 
 function fixture() {
   const nodes = new Map();
@@ -63,13 +64,16 @@ test('silent endings retry until cancelled, with no restarts after cancellation'
   assert.equal(button['aria-pressed'],'false');
 });
 
-async function browserFixture(t, request) {
+async function browserFixture(t, request, ai=false, preferences) {
   t.mock.timers.enable({apis:['setTimeout']});
   const el=fixture(), inputs=[], replies=[], events={};
   el('dictate').hidden=false;
   document.addEventListener=(name,fn)=>{events[name]=fn;};
   el('question').elements={memory:{checked:false},search:{checked:false}};
   el('action-review').showModal=()=>{el('action-review').open=true;};
+  el('action-review').close=()=>{el('action-review').open=false;};
+  el('prompt').focus=()=>{el('prompt').focused=true;};
+  document.dispatchEvent=()=>{};
   window.webkitSpeechRecognition=class {
     processLocally=false;
     start(){ inputs.push(this); this.onstart(); }
@@ -90,15 +94,291 @@ async function browserFixture(t, request) {
       replies.push(reply);
     }
   };
-  setupConnections(async path=>{
-    if(path==='/integrations/status')return {available:{voice:false}};
-    if(request)return request(path);
+  setupConnections(async (path,...args)=>{
+    if(path==='/integrations/status')return {available:{voice:false,ai}};
+    if(request)return request(path,...args);
     throw new Error('Unexpected request '+path);
-  },fn=>fn,()=>{});
+  },fn=>fn,()=>{},preferences);
   const button=el('voice-call');
   await button.onclick();
   return {el,inputs,replies,events,button,mute:el('voice-mute'),status:el('call-status')};
 }
+
+test('browser speech applies the chosen language, speed, volume and soft speaker priority',async t=>{
+  const settings={get:()=>({locale:'en-IN',speed:89,volume:75,delivery:'soft'})};
+  const f=await browserFixture(t,null,false,settings);
+  assert.equal(f.inputs[0].lang,'en-IN');
+  window.speechSynthesis.getVoices=()=>['David','Mark'].map(name=>({name,lang:'en-US',localService:true}));
+  f.inputs[0].hear('Hello Dave');
+  const reply=f.replies[0];
+  assert.equal(reply.voice.name,'Mark');
+  assert.equal(reply.rate,.89);
+  assert.equal(reply.volume,.75);
+  assert.equal(reply.pitch,1);
+  await f.button.onclick();
+});
+
+test('leaving voice settings cancels the sample and ignores a late callback',()=>{
+  const el=fixture();
+  let utterance,stops=0;
+  window.SpeechSynthesisUtterance=class{constructor(text){this.text=text;}};
+  window.speechSynthesis={
+    getVoices:()=>[{name:'System English',lang:'en-US'}],
+    cancel(){stops++;}, resume(){}, speak(value){utterance=value;}
+  };
+  const connections=setupConnections(()=>assert.fail(),fn=>fn,()=>{});
+  el('preview-voice').onclick();
+  assert.equal(utterance.rate,.94);
+  assert.equal(el('preview-voice').textContent,'Stop preview');
+  const before=stops;
+  connections.leaveVoiceSettings();
+  assert.equal(stops,before+1);
+  utterance.onend();
+  assert.equal(el('preview-info').textContent,'Preview stopped.');
+  assert.equal(el('preview-voice').textContent,'Preview voice');
+});
+
+const settled = () => new Promise(resolve=>setImmediate(resolve));
+
+function advance(t, fixture, words) {
+  fixture.inputs.at(-1).hear(words);
+  fixture.replies.at(-1).onend();
+  t.mock.timers.tick(350);
+}
+
+test('a spoken correction replaces the reminder time and only review can lead to a single save',async t=>{
+  const writes=[];
+  const f=await browserFixture(t,(...args)=>writes.push(args));
+  advance(t,f,'Remind me to call the team tomorrow at nine.');
+  assert.match(f.replies.at(-1).text,/AM or PM/);
+  advance(t,f,'Actually, make it ten.');
+  assert.match(f.replies.at(-1).text,/10 AM or PM/);
+  advance(t,f,'P.M.');
+  assert.match(f.replies.at(-1).text,/call the team/);
+  f.inputs.at(-1).hear('Review it');
+  assert.ok(f.el('action-review').open);
+  assert.equal(f.el('action-confirm').textContent,'Save reminder');
+  assert.equal(f.button['aria-pressed'],'false');
+  assert.deepEqual(writes,[]);
+  await Promise.all([f.el('action-confirm').onclick(),f.el('action-confirm').onclick()]);
+  assert.equal(writes.length,1);
+  const [path,method,data]=writes[0];
+  assert.equal(path,'/reminders');
+  assert.equal(method,'POST');
+  assert.equal(data.title,'call the team');
+  assert.equal(new Date(data.due_at).getHours(),22);
+});
+
+test('cancelled reminder drafts and cancelled reviews never write',async t=>{
+  const writes=[];
+  const f=await browserFixture(t,path=>writes.push(path));
+  advance(t,f,'Remind me tomorrow at nine');
+  advance(t,f,'Cancel');
+  assert.match(f.replies.at(-1).text,/Cancelled/);
+  f.inputs.at(-1).hear('Remind me to eat in 15 minutes');
+  f.el('action-cancel').onclick();
+  await f.el('action-confirm').onclick();
+  assert.deepEqual(writes,[]);
+});
+
+test('correction keeps AM, handles tomorrow over year end and rejects impossible times',()=>{
+  const update=reminderDialogue(), today=new Date(2026,11,31,15);
+  update('remind me tomorrow at nine am',today);
+  update('actually make it ten',today);
+  const proposal=update('review',today);
+  assert.equal(proposal.body.due_at,new Date(2027,0,1,10).toISOString());
+  assert.ok(update('remind me tomorrow at 29:70',today).prompt);
+  assert.equal(update('review',today).path,undefined);
+  assert.equal(update('cancel',today).path,undefined);
+  assert.equal(update('review',today),null);
+});
+
+test('general questions do not read personal lists or recite links',()=>{
+  for(const query of ['What is task management?', 'Tell me about the schedule in a contract','What is a meal plan?']){
+    assert.equal(command(normalizeSpeech(query)),null);
+  }
+  assert.equal(command(normalizeSpeech('Hey Dave, can you read my tasks?')).list,'tasks');
+  assert.equal(command(normalizeSpeech("What's on my schedule?")).list,'plan');
+  assert.equal(command('Remind me in 12 minutes to call back').body.title,'call back');
+  assert.equal(spokenText('**Try** [this](https://example.org) now.'),'Try this now.');
+});
+
+test('multi-part recognition and long answers keep their words without restarting the microphone',async t=>{
+  const answer='This is a short sentence. '.repeat(22).trim();
+  let query;
+  const f=await browserFixture(t,async(path,method,data)=>{query=data.message;return {answer};},true);
+  f.inputs[0].onresult({resultIndex:0,results:[
+    {0:{transcript:'How do'},isFinal:true}, {0:{transcript:'eclipses'},isFinal:false}
+  ]});
+  assert.equal(query,undefined);
+  f.inputs[0].onresult({resultIndex:1,results:[
+    {0:{transcript:'How do'},isFinal:true}, {0:{transcript:'eclipses work?'},isFinal:true}
+  ]});
+  await settled();
+  assert.equal(query,'How do eclipses work?');
+  for(let i=0;i<f.replies.length && i<10;i++){
+    assert.equal(f.inputs.length,1);
+    f.replies[i].onend();
+  }
+  assert.ok(f.replies.length>1);
+  assert.equal(f.replies.map(s=>s.text).join(''),answer);
+  t.mock.timers.tick(350);
+  assert.equal(f.inputs.length,2);
+  await f.button.onclick();
+});
+
+test('temporary context is bounded and cleared when permissions change',()=>{
+  const memory=voiceContext();
+  memory.read(false,true);
+  for(let i=0;i<12;i++)memory.remember(String(i),'answer');
+  assert.equal(memory.read(false,true).length,6);
+  memory.remember('a'.repeat(3000),'b'.repeat(3000));
+  memory.remember('c'.repeat(3000),'d'.repeat(3000));
+  assert.equal(memory.read(false,true).length,2);
+  assert.deepEqual(memory.read(false,false),[]);
+  memory.remember('hello','there');
+  assert.deepEqual(memory.read(true,false),[]);
+});
+
+test('interrupting a slow query aborts it and drops its late result without stopping the call',async t=>{
+  let resolve,signal;
+  const f=await browserFixture(t,(path,method,data,request)=>{
+    signal=request;
+    return new Promise(done=>{resolve=done;});
+  },true);
+  f.inputs[0].hear('Explain why rainbows form');
+  assert.equal(f.el('voice-state').textContent,'Thinking');
+  f.el('voice-interrupt').onclick();
+  assert.ok(signal.aborted);
+  resolve({answer:'Too late'});
+  await settled();
+  assert.equal(f.replies.length,0);
+  assert.equal(f.inputs.length,2);
+  f.inputs[1].hear('Hello');
+  assert.equal(f.el('voice-state').textContent,'Speaking');
+  const late=f.replies[0].onend;
+  f.el('voice-interrupt').onclick();
+  late();
+  t.mock.timers.tick(500);
+  assert.equal(f.inputs.length,3);
+  f.el('voice-type').onclick();
+  assert.ok(f.inputs.at(-1).stopped);
+  assert.ok(f.el('prompt').focused);
+  assert.ok(f.el('voice-panel').hidden);
+  assert.equal(f.el('voice-reply').textContent,'');
+});
+
+test('repeat avoids a second provider request, workspace content and past calls stay private',async t=>{
+  const calls=[];
+  const f=await browserFixture(t,async(path,method,body)=>{
+    if(path==='/workspace')return {tasks:[{title:'private fixture',status:'pending'}]};
+    calls.push(body);
+    return {answer:'An example.'};
+  },true);
+  f.inputs.at(-1).hear('Read my tasks');
+  await settled();
+  f.replies.at(-1).onend();
+  t.mock.timers.tick(350);
+  f.inputs.at(-1).hear('What is a solar eclipse?');
+  await settled();
+  assert.deepEqual(calls[0].history,[]);
+  f.replies.at(-1).onend();
+  t.mock.timers.tick(350);
+  advance(t,f,'Repeat that');
+  assert.equal(calls.length,1);
+  await f.button.onclick();
+  await f.button.onclick();
+  f.inputs.at(-1).hear('Can you give an example?');
+  await settled();
+  assert.deepEqual(calls[1].history,[]);
+  await f.button.onclick();
+});
+
+test('no speech support offers typing without opening the microphone', async()=>{
+  const el=fixture();
+  el('prompt').focus=()=>{el('prompt').focused=true;};
+  setupConnections(async()=>({available:{voice:false}}),fn=>fn,()=>{});
+  await el('voice-call').onclick();
+  assert.ok(el('prompt').focused);
+  assert.match(el('call-status').textContent,/Type your question/);
+  assert.equal(el('voice-call')['aria-pressed'],'false');
+});
+
+test('realtime interruption, approval, replay and disconnect respect call boundaries',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const el=fixture(), sent=[], writes=[];
+  let peer,track={enabled:true,stop(){this.stopped=true;}};
+  const channel={readyState:'open',send(value){sent.push(JSON.parse(value));}};
+  const emit=event=>channel.onmessage({data:JSON.stringify(event)});
+  globalThis.RTCPeerConnection=class {
+    constructor(){peer=this;}
+    addTrack(){}
+    createDataChannel(){return channel;}
+    createOffer(){return {sdp:'offer'};}
+    setLocalDescription(){}
+    setRemoteDescription(){}
+    close(){}
+    state(value){this.connectionState=value;this.onconnectionstatechange();}
+  };
+  t.after(()=>{delete globalThis.RTCPeerConnection;});
+  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{mediaDevices:{
+    getUserMedia:async()=>({getTracks:()=>[track],getAudioTracks:()=>[track]})
+  }}});
+  document.dispatchEvent=()=>{};
+  el('question').elements={memory:{checked:false}};
+  el('action-review').showModal=()=>{el('action-review').open=true;};
+  el('action-review').close=()=>{el('action-review').open=false;};
+  setupConnections(async (path,method,body)=>{
+    if(path==='/integrations/status')return {available:{voice:true},email_verified:true};
+    if(path==='/voice/session')return {sdp:'test answer'};
+    writes.push([path,body]);
+  },fn=>fn,()=>{});
+  await el('voice-call').onclick();
+  peer.state('connected');
+  emit({type:'response.created',response:{id:'a'}});
+  emit({type:'output_audio_buffer.started',response_id:'a'});
+  emit({type:'response.output_audio_transcript.delta',response_id:'a',delta:'Hello'});
+  assert.equal(el('voice-reply').textContent,'Hello');
+  el('voice-interrupt').onclick();
+  assert.deepEqual(sent.map(item=>item.type),['response.cancel','output_audio_buffer.clear']);
+  const proposal={type:'response.function_call_arguments.done',call_id:'call1',name:'create_task',
+    arguments:JSON.stringify({title:'Example',minutes:30,priority:'medium'})};
+  emit({...proposal,response_id:'a'});
+  assert.ok(!el('action-review').open);
+  emit({...proposal,response_id:'b'});
+  assert.ok(el('action-review').open);
+  assert.equal(track.enabled,false);
+  assert.deepEqual(writes,[]);
+  await el('action-confirm').onclick();
+  emit({...proposal,response_id:'b'});
+  assert.equal(writes.length,1);
+  assert.equal(track.enabled,true);
+  assert.equal(el('action-review').open,false);
+  emit({...proposal,call_id:'call2',response_id:'c'});
+  peer.state('disconnected');
+  assert.equal(el('action-review').open,false);
+  await el('action-confirm').onclick();
+  assert.equal(writes.length,1);
+  t.mock.timers.tick(10000);
+  assert.ok(track.stopped);
+});
+
+test('general topics stay out of workspace commands and spoken follow-ups carry context',async t=>{
+  const calls=[];
+  const {inputs,replies,button}=await browserFixture(t,async(path,method,data)=>{
+    calls.push({path,data});
+    return {answer:'A business plan describes your goals.'};
+  },true);
+  inputs[0].hear('What is a business plan?');
+  await settled();
+  assert.equal(calls[0].path,'/intelligence/ask');
+  replies.at(-1).onend();
+  t.mock.timers.tick(350);
+  inputs[1].hear('Give me an example.');
+  await settled();
+  assert.deepEqual(calls[1].data.history,[['What is a business plan?','A business plan describes your goals.']]);
+  await button.onclick();
+});
 
 test('a reply releases input, uses local English, then listens for another turn',async t=>{
   const {inputs,replies,button,el}=await browserFixture(t);
@@ -112,6 +392,9 @@ test('a reply releases input, uses local English, then listens for another turn'
   t.mock.timers.tick(31000);
   assert.equal(inputs.length,1);
   assert.equal(replies[0].voice.name,'System English');
+  assert.equal(replies[0].volume,1);
+  assert.equal(replies[0].pitch,1);
+  assert.equal(replies[0].rate,0.94);
   assert.match(replies[0].text,/hear you/);
   replies[0].onend();
   t.mock.timers.tick(350);
@@ -179,6 +462,22 @@ test('a busy speech service at startup gets another attempt',async t=>{
   t.mock.timers.tick(500);
   assert.equal(starts,2);
   assert.match(el('call-status').textContent,/Listening/);
+  await el('voice-call').onclick();
+});
+
+test('the microphone is only shown as listening after recognition starts', async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const el=fixture();
+  let input;
+  window.SpeechRecognition=class {
+    start(){input=this;}
+    abort(){}
+  };
+  setupConnections(async()=>({available:{voice:false}}),fn=>fn,()=>{});
+  await el('voice-call').onclick();
+  assert.equal(el('voice-state').textContent,'Starting');
+  input.onstart();
+  assert.equal(el('voice-state').textContent,'Listening');
   await el('voice-call').onclick();
 });
 

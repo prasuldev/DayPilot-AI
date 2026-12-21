@@ -17,7 +17,31 @@ DAVE_DATABASE_URL=sqlite:///workspace.db DAVE_ORIGIN=http://127.0.0.1:8000 \
 
 Open http://127.0.0.1:8000 and register a development account. Use the same origin in the browser and in `DAVE_ORIGIN`. Chat history is private to each account and can be searched by title, renamed, and deleted. The Workspace button opens the planning, memory, and reminder tools. Reminders appear in the workspace while the page is open. Supported browsers offer dictation and reading answers aloud using their speech services.
 
-For the real OpenAI Responses adapter, supply `OPENAI_API_KEY` and `DAVE_OPENAI_MODEL` as server environment values. Choose a model that supports Responses web search. Only the question and optional, explicitly included saved memory go to the AI provider. Without credentials the endpoint returns a service-unavailable error. No provider calls are made by the automated test run.
+For the real OpenAI Responses adapter, supply `OPENAI_API_KEY` and `DAVE_OPENAI_MODEL` as server environment values. Choose a model that supports Responses web search. Questions can include recent exchanges and explicitly enabled saved memory. Without credentials the endpoint returns a service-unavailable error. Automated tests use provider fixtures.
+
+## Conversational voice
+
+**Talk to Dave** uses realtime voice when configured and the account is verified. Otherwise it uses browser speech recognition and an installed voice. Recognition can use a browser provider. Browser speech commands currently use English. The **Interrupt** control stops a pending answer or playback and lets you ask another question. With realtime voice you can also speak over a reply. **Type instead** ends the call and focuses the composer. Leaving the tab stops voice.
+
+Browser voice questions use the configured Responses model or an already available on-device language model. The last six completed general exchanges, capped at 8,000 characters in total, can accompany the next question in that call. Local task lists and reminder drafts stay out of this context. Search and memory sharing require the existing controls. Changing either selection resets the context used by the next AI request. Realtime uses the memory selection when the call starts and has no web search tool. Voice exchanges do not create saved chat turns. Ending voice discards temporary context.
+
+Try “What is a business plan?” and “Give me an example.” In browser mode, “Repeat that” replays the last answer locally. For a reminder, try “Remind me to read tomorrow at nine”, “Actually, make it ten”, “AM”, then “Review it”. The review requires a separate button press to save. Without an AI model, browser voice can still handle local clocks, workspace lists and supported reminder or task requests.
+
+### Microphone and speaker checks
+
+Open **Profile and settings → Voice**. Choose **Check microphone** and speak normally when the input meter appears. The six-second check measures the microphone locally. It never records, uploads or plays your input. Leaving Voice, closing Settings or hiding the tab stops the check. A positive reading verifies an input signal only. Speech recognition also needs a working browser speech service or an installed local language pack.
+
+Choose an installed English voice under **Dave’s voice**, then select **Preview voice**. Soft starts at 0.94× with natural pitch and full app volume. Natural starts at 1.00× and Bright at 1.06×. Changing delivery resets the speed slider to its preset. Adjust speed and volume independently. Browser chat and read-aloud use those choices. Selecting the optional neural voice downloads about 120 MB on first use. Realtime calls keep their provider voice and receive the selected delivery instruction when a call starts. Actual audio depends on the speaker, operating system and browser.
+
+## Settings
+
+Open your profile at the bottom of the sidebar. Search by feature or use the category selector on small screens.
+
+- **General** controls the theme, accent color, chat text size, motion and Enter key. The theme follows the existing browser-wide preference. Other device preferences are keyed to the signed-in account in this browser.
+- **Personalization** saves a display name, response style, chat language and optional instructions in the account's personalization table. Dave creates the new table on startup. The name stays in the interface. Enabled instructions are included as user context for AI chat and browser voice questions. They never enable tools, memory or web search. Chat language applies to typed messages.
+- **Notifications** shares the reminder delivery and marketing preferences used by Reminders. Save explicitly to change them. Browser alarm sound lasts for the current page session.
+- **Apps** links to existing connection controls. **Data controls** lets you manage saved notes, search chats, choose memory for the current session, reset local preferences and export private workspace data. The JSON export includes the saved profile, chats, tasks, plans, reminders and memory. Store it privately.
+- **Security** counts active sessions and lets you revoke other sessions after confirmation. **Account** shows your identity and device time zone and lets you sign out.
 
 ## Test
 
@@ -64,10 +88,10 @@ Automated tests use provider doubles only inside tests; production adapters alwa
 
 ## Phone answering and WhatsApp
 
-In the mounted DayPilot service, open **Reminders** to verify email, connect Google, verify a mobile number and opt in to each channel separately. Use **Settings** for appearance and sign-out.
+In the mounted DayPilot service, open **Reminders** to verify email, connect Google, verify a mobile number and opt in to each channel separately. **Settings → Apps** also opens the connection controls.
 
 - Set the existing Twilio account SID, auth token and Verify service SID, plus `OPENAI_API_KEY` and `DAVE_OPENAI_MODEL`. Set `DAVE_PHONE_LINES` privately on Render to a JSON object mapping each verified mobile number to its own dedicated Twilio number. Use international E.164 format for both. Duplicate assignments fail closed.
 - Configure the Twilio voice number to POST to `https://daypilot-ai-28fd.onrender.com/dave/hooks/twilio/calls`. Configure its approved WhatsApp sender to POST to `https://daypilot-ai-28fd.onrender.com/dave/hooks/twilio/whatsapp`. Use the exact public origin without query parameters. For standalone deployment omit the /dave prefix.
 - A personal SIM requires carrier forwarding to the assigned line. WhatsApp requires a supported business sender. Phone verification does not grant access to a personal WhatsApp account.
 - Incoming calls get a disclosure, one transcribed message and an acknowledgement. Incoming WhatsApp texts get a single AI acknowledgement. No personal workspace data or tools are passed to this model. The inbox stores sender, timestamp and message text. Before enabling, arrange consent, retention, production storage and an always-on host. Leave channels off until configured and tested with approved numbers. Provider charges can apply.
-- Browser voice sessions request 500 maximum output tokens per reply. This is not an account balance or a spending cap. Voice requires separate provider access. Google OAuth on the mounted app must use `https://daypilot-ai-28fd.onrender.com/dave/integrations/google/callback`.
+- Realtime voice sessions request at most 500 output tokens per reply. Browser voice requests to the Responses model allow up to 800. These limits do not cap total spending. Voice requires separate provider access. Google OAuth on the mounted app must use `https://daypilot-ai-28fd.onrender.com/dave/integrations/google/callback`.

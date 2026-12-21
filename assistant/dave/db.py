@@ -15,6 +15,13 @@ class User(Base):
     admin: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
+class Personalization(Base):
+    __tablename__ = "personalization"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    preferences: Mapped[str] = mapped_column(Text)
+
+
 class LoginSession(Base):
     __tablename__ = "login_sessions"
 

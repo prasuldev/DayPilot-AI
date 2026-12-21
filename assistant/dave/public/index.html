@@ -7,6 +7,7 @@
   <link rel="icon" href="./assets/mark.svg">
   <title>dave.ai | Dave personal assistant</title>
   <link rel="stylesheet" href="./assets/workspace.css">
+  <link rel="stylesheet" href="./assets/settings.css">
   <script type="module" src="./assets/workspace.js"></script>
 </head>
 <body>
@@ -213,6 +214,18 @@
       </section>
     </div>
       <footer class="chat-footer">
+        <div id="voice-panel" hidden>
+          <div class="voice-bar">
+            <strong id="voice-state" role="status">Connecting</strong>
+            <button id="voice-interrupt" type="button" hidden>Interrupt</button>
+            <button id="voice-type" type="button" class="subtle">Type instead</button>
+          </div>
+          <div class="voice-caption">
+            <p id="voice-heard"></p>
+            <p id="voice-reply"></p>
+            <div id="voice-sources"></div>
+          </div>
+        </div>
         <form id="question" class="composer">
           <label class="sr-only" for="prompt">Message Dave</label>
           <textarea id="prompt" name="message" placeholder="Ask Dave anything…" maxlength="4000" required rows="2"></textarea>
@@ -236,11 +249,122 @@
 
 
     <dialog id="settings" aria-labelledby="settings-heading">
-      <div class="dialog-heading"><h2 id="settings-heading">Settings</h2><form method="dialog"><button class="subtle" aria-label="Close settings">✕</button></form></div>
-      <p id="settings-email"></p>
-      <div class="settings-content">
-        <label>Theme <select id="theme"><option>System</option><option>Light</option><option>Dark</option></select></label>
-        <button id="logout" type="button" class="subtle">Sign out</button>
+      <div class="settings-rail">
+        <div class="settings-top">
+          <h2 id="settings-heading">Settings</h2>
+          <button type="button" class="settings-close" aria-label="Close settings" data-close="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
+        </div>
+        <label class="settings-search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>
+          <input type="search" id="find-setting" aria-label="Search settings" placeholder="Search settings" autocomplete="off">
+        </label>
+        <nav aria-label="Settings categories" id="settings-nav">
+          <button type="button" data-category="general"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h5m4 0h7M4 17h9m4 0h3M13 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0M18 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0"/></svg>General</button>
+          <button type="button" data-category="personalization"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-5L17 3l4 4L9 19l-5 1Zm10-14 4 4M5 15l4 4"/></svg>Personalization</button>
+          <button type="button" data-category="voice"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg>Voice</button>
+          <button type="button" data-category="notifications"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17h16l-2-4V9a6 6 0 0 0-12 0v4zM10 20q2 3 4 0"/></svg>Notifications</button>
+          <button type="button" data-category="apps"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 17h6m-3-3v6"/></svg>Apps</button>
+          <button type="button" data-category="data"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0"/></svg>Data controls</button>
+          <button type="button" data-category="security"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6q0 5 8 10 8-5 8-10V6zM9 12l2 2 4-5"/></svg>Security</button>
+          <button type="button" data-category="account"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21a8 6 0 0 1 16 0"/></svg>Account</button>
+        </nav>
+        <select id="settings-mobile" aria-label="Settings category"></select>
+      </div>
+      <div class="settings-main">
+        <h3 id="settings-title" tabindex="-1">General</h3>
+        <div id="settings-scroll">
+          <section id="settings-general" aria-label="General">
+            <label class="setting-row" data-keywords="theme dark light color">
+              <span>Appearance</span>
+              <select id="theme"><option>System</option><option>Light</option><option>Dark</option></select>
+            </label>
+            <div class="setting-row">
+              <span id="accent-heading">Accent color</span>
+              <div class="setting-swatches" role="radiogroup" aria-labelledby="accent-heading">
+                <input type="radio" name="accent" value="violet" aria-label="Violet" title="Violet">
+                <input type="radio" name="accent" value="blue" aria-label="Blue" title="Blue">
+                <input type="radio" name="accent" value="teal" aria-label="Teal" title="Teal">
+                <input type="radio" name="accent" value="rose" aria-label="Rose" title="Rose">
+                <input type="radio" name="accent" value="amber" aria-label="Amber" title="Amber">
+              </div>
+            </div>
+            <label class="setting-row"><span>Chat text size</span>
+              <select id="setting-size"><option value="small">Small</option><option value="default">Default</option><option value="large">Large</option><option value="larger">Extra large</option></select>
+            </label>
+            <label class="setting-row"><span>Reduce motion<small>Minimize animations and transitions.</small></span><input type="checkbox" id="setting-motion" role="switch"></label>
+            <label class="setting-row"><span>Enter to send<small>Shift + Enter always starts a new line.</small></span><input type="checkbox" id="setting-enter" role="switch"></label>
+            <div class="setting-row"><span>New chat shortcut</span><kbd>Alt + N</kbd></div>
+            <small class="settings-note">Appearance and keyboard preferences apply in this browser.</small>
+          </section>
+          <section id="settings-personalization" hidden aria-label="Personalization">
+            <form id="profile-form" autocomplete="off">
+              <label class="setting-row"><span>Display name<small>Shown on your profile in Dave.</small></span><input type="text" name="display_name" maxlength="48" placeholder="Account name"></label>
+              <label class="setting-row"><span>Response style</span>
+                <select name="style"><option value="balanced">Balanced</option><option value="concise">Concise</option><option value="detailed">Detailed</option><option value="tutor">Step-by-step tutor</option></select>
+              </label>
+              <label class="setting-row"><span>Chat language</span>
+                <select name="language"><option value="Auto">Match my message</option><option>English</option><option>Hindi</option><option>Malayalam</option><option>Tamil</option><option>Arabic</option><option>French</option><option>German</option><option>Spanish</option><option>Portuguese</option><option>Japanese</option><option>Chinese</option></select>
+              </label>
+              <label class="setting-row"><span>Use custom instructions</span><input type="checkbox" role="switch" name="enabled"></label>
+              <textarea name="instructions" aria-label="Custom instructions" rows="3" maxlength="1000" placeholder="How would you like Dave to respond?"></textarea>
+              <small class="settings-note">Saved to your account. When enabled, your instructions go to the AI provider with chat and browser voice questions. Leave out secrets.</small>
+              <button type="submit">Save personalization</button>
+            </form>
+            <div class="setting-row"><span>Saved memory<small>Review what Dave remembers or forget a note.</small></span><button class="subtle" data-manage="memory">Manage</button></div>
+          </section>
+          <section id="settings-voice" hidden aria-label="Voice">
+            <div class="voice-sample">
+              <svg viewBox="0 0 42 42" aria-hidden="true"><path d="M6 18v6m5-12v18m5-22v26m5-20v14m5-18v22m5-17v12m5-9v6"/></svg>
+              <div><strong id="sample-name">Dave</strong><small id="preview-info" role="status">Hear a short sample.</small></div>
+              <button id="preview-voice" class="subtle">Preview voice</button>
+            </div>
+            <label class="setting-row"><span>Delivery</span><select id="setting-delivery"><option value="soft">Soft</option><option value="natural">Natural</option><option value="bright">Bright</option></select></label>
+            <label class="setting-row"><span>Browser voice</span><select id="dave-voice"><option value="male">Dave</option><option value="female">Andria</option></select></label>
+            <label class="setting-row"><span>Dave’s voice</span><select id="voice-tone"></select></label>
+            <label class="setting-row"><span>Speaking speed</span><span class="voice-slider"><input type="range" id="setting-speed" min="75" max="125" step="1"><output for="setting-speed" id="speed-value"></output></span></label>
+            <label class="setting-row"><span>Volume</span><span class="voice-slider"><input type="range" id="setting-volume" min="10" max="100" step="5"><output for="setting-volume" id="volume-value"></output></span></label>
+            <label class="setting-row"><span>Speech recognition</span>
+              <select id="setting-locale"><option value="en-US">English (US)</option><option value="en-IN">English (India)</option><option value="en-GB">English (UK)</option><option value="en-AU">English (Australia)</option></select>
+            </label>
+            <div class="setting-row"><span>Microphone<small id="mic-result" role="status">Six-second input check. No audio is saved or sent.</small></span><button type="button" id="mic-check" class="subtle">Check microphone</button></div>
+            <meter id="mic-level" min="0" max="100" value="0" aria-label="Microphone input level" hidden></meter>
+            <small class="settings-note" id="voice-scope">Preview and read-aloud use browser settings. A missing voice falls back to another installed English voice.</small>
+          </section>
+          <section id="settings-notifications" hidden aria-label="Notifications">
+            <div id="settings-delivery"></div>
+            <small class="settings-note">Email and SMS reminders need a verified destination, a delivery provider and a running scheduler. SMS charges may apply.</small>
+            <div class="setting-row"><span>Alarm sound<small>Only while this page stays open.</small></span><button id="settings-alarm" class="subtle" aria-pressed="false">Enable sound</button></div>
+            <div class="setting-row"><span>Scheduled reminders</span><button class="subtle" data-manage="reminder">Manage</button></div>
+          </section>
+          <section id="settings-apps" hidden aria-label="Apps">
+            <div class="setting-row"><span>Gmail &amp; Google Calendar<small id="app-google">Checking connection…</small></span><button class="subtle" data-manage="google-status">Manage</button></div>
+            <div class="setting-row"><span>Mobile verification<small id="app-mobile">Checking connection…</small></span><button class="subtle" data-manage="phone-status">Manage</button></div>
+            <div class="setting-row"><span>Calls &amp; WhatsApp<small id="app-line">Checking connection…</small></span><button class="subtle" data-manage="line-status">Manage</button></div>
+            <div class="setting-row"><span>AI assistant<small id="app-model">Checking connection…</small></span></div>
+            <small class="settings-note">Opening these controls does not connect an account or send a message.</small>
+          </section>
+          <section id="settings-data" hidden aria-label="Data controls">
+            <label class="setting-row"><span>Include saved memory<small>Use up to ten recent notes in this chat session. This also updates the Memory switch in the composer.</small></span><input type="checkbox" role="switch" id="setting-memory"></label>
+            <div class="setting-row"><span>Saved memory<small>View or forget individual notes.</small></span><button class="subtle" data-manage="memory">Manage</button></div>
+            <div class="setting-row"><span>Chat history<small>Find a conversation to rename or delete.</small></span><button class="subtle" id="find-chat">Search chats</button></div>
+            <div class="setting-row"><span>Export workspace<small>Download a private JSON file with your chats, profile, tasks, plans, reminders and saved memory.</small></span><button class="subtle" id="export-data">Export data</button></div>
+            <div class="setting-row"><span>Reset browser settings<small>Restore appearance, typing and voice defaults. Keep your chats, profile and saved memories.</small></span><button class="subtle" id="reset-local">Reset</button></div>
+          </section>
+          <section id="settings-security" hidden aria-label="Security">
+            <div class="setting-row"><span>Email verification<small id="security-email"></small></span><button class="subtle" data-manage="connection-status">View</button></div>
+            <div class="setting-row"><span>Mobile verification<small id="security-phone"></small></span><button class="subtle" data-manage="phone-status">View</button></div>
+            <div class="setting-row"><span>Active sessions<small id="session-info" role="status"></small></span><button class="subtle" id="revoke-others" disabled>Sign out others</button></div>
+            <small class="settings-note">Signing out other sessions keeps this one active. It does not revoke connected apps.</small>
+          </section>
+          <section id="settings-account" hidden aria-label="Account">
+            <div class="setting-row"><span>Signed in as<small id="settings-email"></small></span><span class="avatar" id="settings-avatar"></span></div>
+            <div class="setting-row"><span>Display name<small id="settings-name"></small></span><button class="subtle" id="edit-profile">Edit</button></div>
+            <div class="setting-row"><span>Time zone<small id="settings-zone"></small></span><span>Device</span></div>
+            <div class="setting-row"><span>Sign out of this session</span><button id="logout" type="button" class="subtle">Sign out</button></div>
+          </section>
+          <p id="settings-empty" hidden>No matching settings. Try “voice” or “theme”.</p>
+        </div>
+        <p id="settings-status" role="status"></p>
       </div>
     </dialog>
     <dialog id="rename-dialog" aria-labelledby="rename-heading">

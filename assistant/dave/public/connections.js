@@ -1,13 +1,67 @@
-export function setupConnections(api, run, submit) {
+import { command, normalizeSpeech, reminderDialogue, speechSegments, spokenText, voiceContext } from './voice-dialogue.js';
+import { microphoneCheck } from './sound-check.js';
+import { devicePreferences } from './preferences.js';
+
+export function setupConnections(api, run, submit, preferences=devicePreferences()) {
   const el = (id) => document.getElementById(id);
   let peer, stream, timeout, audioContext;
+  const micCheck=microphoneCheck({
+    devices:globalThis.navigator?.mediaDevices,
+    Audio:window.AudioContext || window.webkitAudioContext,
+    onLevel:value=>{el('mic-level').value=value;},
+    onStatus:(text,active)=>{
+      el('mic-level').hidden=!active;
+      el('mic-result').textContent=text;
+      el('mic-check').textContent=active?'Stop check':'Check microphone';
+    }
+  });
+  el('mic-check').onclick=()=>{
+    if(call || el('dictate').disabled){
+      el('mic-result').textContent='End voice chat or dictation before testing the microphone.';
+      return;
+    }
+    stopPreview();
+    playback++;
+    silence();
+    window.speechSynthesis?.cancel();
+    return micCheck.toggle();
+  };
+  el('settings').addEventListener('close',leaveVoiceSettings);
+  const interrupt = el('voice-interrupt');
+  const voicePanel = el('voice-panel');
+  const caption = el('voice-reply');
+  function phase(name, canInterrupt=false) {
+    voicePanel.hidden=false;
+    el('voice-state').textContent=name;
+    interrupt.hidden=!canInterrupt;
+  }
+  function showSources(sources=[]) {
+    const links=el('voice-sources');
+    links.textContent='';
+    for(const source of sources) {
+      let url;
+      try {url=new URL(source.url);} catch {continue;}
+      if(!['http:','https:'].includes(url.protocol))continue;
+      const link=document.createElement('a');
+      link.href=url.href;
+      link.target='_blank';
+      link.rel='noopener noreferrer';
+      link.textContent=source.title || url.hostname;
+      links.append(link);
+    }
+  }
+  el('voice-type').onclick=()=>{
+    stopVoice();
+    el('prompt').focus();
+  };
   const alarmed = new Set();
   let pendingAction, pendingCancel;
-  function review(title, text, action, cancel) {
+  function review(title, text, action, cancel, confirmText='Confirm and send') {
     if (pendingAction) { if(cancel) cancel(); return; }
     pendingCancel = cancel;
     el('action-heading').textContent = title;
     el('action-content').textContent = text;
+    el('action-confirm').textContent=confirmText;
     pendingAction = action;
     el('action-review').showModal();
   }
@@ -20,18 +74,34 @@ export function setupConnections(api, run, submit) {
     if (action) await action();
   });
   let useBrowser=false, aiReady=false, style='male';
+  let statusVersion=0;
   const assistantName=()=>style==='female'?'Andria':'Dave';
   function updateVoiceButton(){
     if(!call)el('voice-call').textContent='Talk to '+assistantName();
   }
   const voiceKey=()=> 'dave.voice.'+el('account').textContent;
   let tone='aman',toneSelect;
+  const installedVoices=()=> (window.speechSynthesis?.getVoices?.()||[]).filter(v=>/^en/i.test(v.lang) && v.localService!==false);
+  const installedId=voice=>'local:'+(voice.voiceURI || voice.name);
+  function refreshVoiceChoices(){
+    if(!toneSelect)return;
+    const choices=new Map([['auto','Automatic']]);
+    for(const voice of installedVoices())choices.set(installedId(voice),voice.name);
+    if(['aman','eddy','reed'].includes(tone)) {
+      const preferred=installedVoices().find(voice=>voice.name.toLowerCase().split(/[^a-z]+/).includes(tone));
+      if(preferred)tone=installedId(preferred);
+    }
+    choices.set('neural','Soft neural · local download (~120 MB)');
+    toneSelect.replaceChildren(...Array.from(choices,([value,label])=>new Option(label,value)));
+    toneSelect.value=choices.has(tone)?tone:'auto';
+  }
   function matchingVoices(){
     const order=style==='male'
-      ? [tone,'aman','eddy','reed','daniel','aaron','rishi','ryan','oliver','arthur','alex','andrew','brian','guy','male','david','tom','james','lee','evan','nathan']
+      ? [tone,'aman','eddy','reed','daniel','aaron','rishi','ryan','oliver','arthur','alex','andrew','brian','guy',
+        ...(preferences.get().delivery==='soft'?['mark']:[]),'male','david','tom','james','lee','evan','nathan']
       : ['samantha','ava','emma','aria','jenny','zoe','female','sonia','kate','karen','moira','zira','victoria','susan','fiona'];
-    const voices=(window.speechSynthesis?.getVoices?.()||[]).filter(v=>/^en/i.test(v.lang) && v.localService!==false);
-    const matches=[];
+    const voices=installedVoices();
+    const matches=style==='male'?voices.filter(v=>installedId(v)===tone):[];
     for(const name of order){
       for(const voice of voices){
         if(voice.name.toLowerCase().split(/[^a-z]+/).includes(name) && !matches.includes(voice))matches.push(voice);
@@ -44,24 +114,25 @@ export function setupConnections(api, run, submit) {
     event.preventDefault();
     if(call)stopVoice();
     const status=el('call-status');
-    speak(event.detail.text,name=>{status.textContent='Read aloud · '+name;},()=>{status.textContent='No matching voice could play. Check Settings → Browser voice.';});
+    speak(spokenText(event.detail.text)||'The link is on screen.',name=>{status.textContent='Read aloud · '+name;},()=>{status.textContent='No matching voice could play. Check Settings → Browser voice.';});
   });
   async function load() {
+    const version=++statusVersion;
     const s = await api('/integrations/status');
+    if(version!==statusVersion)return;
     aiReady=!!s.available.ai;
-    try{style=localStorage.getItem(voiceKey())==='female'?'female':'male';}catch{}
-    if(voiceSelect){
-      voiceSelect.value=style;
-      tone='aman';
-      try{tone=localStorage.getItem(voiceKey()+'.tone')||'aman';}catch{}
-      if(!['neural','aman','eddy','reed'].includes(tone))tone='aman';
-      toneSelect.value=tone;
-      toneSelect.parentElement && (toneSelect.parentElement.hidden=style!=='male');
-    }
-    updateVoiceButton();
     useBrowser=!s.available.voice || !s.email_verified;
+    el('app-google').textContent=s.google_connected?'Connected':s.available.google?'Not connected':'Unavailable on this server';
+    el('security-email').textContent=s.email_verified?'Verified':'Not verified';
+    el('security-phone').textContent=el('app-mobile').textContent=s.phone_verified?'Verified':s.phone_verification_pending?'Code pending':'Not verified';
+    el('app-line').textContent=s.reception.ready?
+      'Calls '+(s.reception.calls?'on':'off')+' · WhatsApp '+(s.reception.whatsapp?'on':'off'):'No active line';
+    el('app-model').textContent=(aiReady?'Text AI configured':'Text AI unavailable')+' · '+(useBrowser?'Browser voice':'Realtime voice configured');
+    el('voice-scope').textContent=useBrowser?
+      'Browser chat and read-aloud use your voice settings. If a voice is unavailable, Dave tries another installed English voice.':
+      'Realtime calls use the selected delivery on your next call. Voice choice and speed apply to preview, browser speech and read-aloud.';
     el('voice-call').title=useBrowser?'Hands-free voice chat · Say “Stop listening” to end':'Up to 500 output tokens per spoken reply';
-    if(!call && useBrowser && !el('call-status').textContent) el('call-status').textContent='Browser voice · Dave listens again after each reply. Your browser provider may process speech. Try “Read my tasks”.';
+    if(!call && useBrowser && !el('call-status').textContent) el('call-status').textContent='Browser voice · Dave listens after each reply. Your browser provider may process speech.';
     el('connection-status').textContent = `Email ${s.email_verified ? 'verified' : 'not verified'} · Mobile ${s.phone_verified ? 'verified' : 'not verified'} · Google ${s.google_connected ? 'connected' : 'not connected'}. Available: ${Object.entries(s.available).filter(([,v]) => v).map(([k]) => k).join(', ') || 'No external providers connected yet'}.`;
     el('google-tools').hidden = !s.google_connected;
     el('connect-google').hidden = s.google_connected || !s.email_verified || !s.available.google;
@@ -86,6 +157,11 @@ export function setupConnections(api, run, submit) {
       field.disabled = !line.ready && !line[key];
     }
     el('answering').querySelector('button').disabled = !line.ready && !line.calls && !line.whatsapp;
+    applyNotificationForm(s);
+  }
+  let notificationValues;
+  function applyNotificationForm(s) {
+    notificationValues = {reminder_channel:s.reminder_channel, email_marketing:s.email_marketing, sms_marketing:s.sms_marketing};
     const form = el('preferences');
     form.elements.reminder_channel.value = s.reminder_channel;
     form.elements.email_marketing.checked = s.email_marketing;
@@ -147,7 +223,17 @@ export function setupConnections(api, run, submit) {
   });
   submit('phone-start', async (data) => { await api('/verify/phone/start','POST',Object.fromEntries(data)); el('notice').textContent = 'SMS verification code sent.'; });
   submit('phone-verify', async (data) => { await api('/verify/phone/check','POST',Object.fromEntries(data)); el('phone-verify').reset(); await load(); });
-  submit('preferences', async (data) => { await api('/preferences','PUT',{reminder_channel:data.get('reminder_channel'),email_marketing:data.has('email_marketing'),sms_marketing:data.has('sms_marketing')}); el('notice').textContent = 'Notification preferences saved.'; });
+  submit('preferences', async (data) => {
+    const values={reminder_channel:data.get('reminder_channel'),email_marketing:data.has('email_marketing'),sms_marketing:data.has('sms_marketing')};
+    const account=el('account').textContent;
+    const feedback=()=>el('settings').open?el('settings-status'):el('notice');
+    try{
+      await api('/preferences','PUT',values);
+      if(el('account').textContent!==account)return;
+      applyNotificationForm(values);
+      feedback().textContent='Notification preferences saved.';
+    }catch(error){if(el('account').textContent===account)feedback().textContent=error.message;}
+  });
   el('connect-google').onclick = run(async () => { const result = await api('/integrations/google/connect','POST'); window.location.assign(result.url); });
   el('disconnect-google').onclick = run(async () => { await api('/integrations/google','DELETE'); el('inbox').replaceChildren(); el('calendar-events').replaceChildren(); await load(); });
   function list(id, values, describe) {
@@ -188,21 +274,6 @@ export function setupConnections(api, run, submit) {
   }
   el('load-campaigns').onclick=run(campaigns);
   submit('campaign',async data=>{await api('/admin/campaigns','POST',Object.fromEntries(data));el('campaign').reset();await campaigns();});
-  function command(text) {
-    const q=text.trim().replace(/[.!?]+$/, '').replace(/^(?:hey )?(?:dave|andria|andrea)[, ]+/i,'');
-    const task=q.match(/^(?:add|create) (?:a )?task(?: called)?[ :]+(.+)$/i);
-    if(task) return {path:'/tasks',body:{title:task[1],minutes:30,priority:'medium'},label:task[1]+' · 30 minutes · medium priority'};
-    const reminder=q.match(/^remind me (?:to )?(.+) in (\d+) (minutes?|hours?)$/i);
-    if(reminder){
-      const minutes=Number(reminder[2])*(/^hour/i.test(reminder[3])?60:1);
-      if(minutes<1||minutes>525600) return null;
-      const due=new Date(Date.now()+minutes*60000);
-      return {path:'/reminders',body:{title:reminder[1],due_at:due.toISOString()},label:reminder[1]+' · '+due.toLocaleString()};
-    }
-    if(/\b(tasks?|reminders?|plan|schedule)\b/i.test(q) && /^(read|show|list|what|tell|my )/i.test(q))
-      return {list:/\btask/i.test(q)?'tasks':/\breminder/i.test(q)?'reminders':'plan'};
-    return null;
-  }
   let playback=0;
   let engine,context,source,watch;
   function silence(){
@@ -210,7 +281,7 @@ export function setupConnections(api, run, submit) {
     if(source){source.onended=null;source.stop();source=null;}
   }
   async function neural(text,id,done,failed){
-    const chunks=text.trim().match(/.{1,185}(?:\s+|$)|.{1,185}/gs)||[];
+    const chunks=speechSegments(text,185);
     function fail(reason){
       if(id!==playback)return;
       clearTimeout(watch);
@@ -227,7 +298,7 @@ export function setupConnections(api, run, submit) {
         if(id!==playback)return;
         if(!chunks.length){done('Soft neural');return;}
         watch=setTimeout(()=>fail('Voice download timed out.'),150000);
-        engine.postMessage({id,text:chunks.shift()});
+        engine.postMessage({id,text:chunks.shift(),speed:preferences.get().speed/100});
       }
       engine.onmessage=({data})=>{
         if(data.id!==id||id!==playback)return;
@@ -239,7 +310,12 @@ export function setupConnections(api, run, submit) {
           source=context.createBufferSource();
           source.buffer=buffer;
           const gain=context.createGain();
-          gain.gain.value=0.76;
+          const level=0.76*preferences.get().volume/100;
+          const now=context.currentTime, fade=Math.min(0.014,buffer.duration/3);
+          gain.gain.setValueAtTime(0,now);
+          gain.gain.linearRampToValueAtTime(level,now+fade);
+          gain.gain.setValueAtTime(level,now+buffer.duration-fade);
+          gain.gain.linearRampToValueAtTime(0,now+buffer.duration);
           source.connect(gain).connect(context.destination);
           source.onended=()=>{source=null;next();};
           source.start();
@@ -265,101 +341,130 @@ export function setupConnections(api, run, submit) {
     const start=()=>{
       if(playback!==id||preset!==style)return;
       const voices=matchingVoices();
-      function play(index){
+      const segments=speechSegments(text);
+      if(!segments.length)return failed();
+      function play(index,part=0){
         if(playback!==id||preset!==style)return;
         if(index>=voices.length){failed();return;}
         const voice=voices[index];
-        const reply=new window.SpeechSynthesisUtterance(text);
+        const reply=new window.SpeechSynthesisUtterance(segments[part]);
         reply.lang=voice?.lang||'en-US';
         if(voice){
           reply.voice=voice;
           reply.voiceURI=voice.voiceURI;
-          reply.pitch=preset==='male'?0.91:1.04;
-          reply.rate=preset==='male'?0.92:0.94;
-          reply.volume=preset==='male'?0.65:0.80;
+          // Preserve natural pitch. Softness comes from cadence, not muffling speech.
+          reply.pitch=1;
+          reply.rate=preferences.get().speed/100;
+          reply.volume=preferences.get().volume/100;
         }
         reply.onend=()=>{
           reply.onend=reply.onerror=null;
-          if(playback===id)done(voice.name);
+          if(playback!==id)return;
+          if(part+1<segments.length)play(index,part+1);
+          else done(voice.name);
         };
         reply.onerror=event=>{
           reply.onend=reply.onerror=null;
           if(playback!==id)return;
           if(['canceled','interrupted'].includes(event?.error))failed();
-          else play(index+1);
+          else play(index+1,part);
         };
-        try{synth.speak(reply);}catch{play(index+1);}
+        try{synth.speak(reply);}catch{play(index+1,part);}
       }
       play(0);
     };
     if(!matchingVoices().length)setTimeout(start,1200);
     else start();
   }
-  let voiceSelect;
-  if(document.createElement){
-    const test=document.createElement('button');
-    test.type='button';
-    test.className='subtle';
-    test.textContent='Test speaker';
-    const settings=el('logout');
-    const label=document.createElement('label');
-    label.textContent='Browser voice';
-    voiceSelect=document.createElement('select');
-    voiceSelect.id='dave-voice';
-    for(const [value,title] of [['male','Dave · Male'],['female','Andria · Female']]){
-      const option=document.createElement('option');
-      option.value=value;option.textContent=title;voiceSelect.append(option);
-    }
-    label.append(voiceSelect);
-    const info=document.createElement('small');
-    info.textContent='Uses another installed English voice if your choice is unavailable.';
-    info.setAttribute('role','status');
-    test.textContent='Preview voice';
-    const toneLabel=document.createElement('label');
-    toneLabel.textContent='Dave’s preferred voice';
-    toneSelect=document.createElement('select');
-    for(const value of ['neural','aman','eddy','reed']){
-      const option=document.createElement('option');
-      option.value=value;
-      option.textContent=value==='neural'?'Soft neural · local download (~120 MB)':value[0].toUpperCase()+value.slice(1);
-      toneSelect.append(option);
-    }
-    toneLabel.append(toneSelect);
-    settings.before(label,toneLabel,test,info);
-    toneSelect.onchange=()=>{
-      tone=toneSelect.value;
-      try{localStorage.setItem(voiceKey()+'.tone',tone);}catch{}
-      test.click();
-    };
-    voiceSelect.onchange=()=>{
-      if(call)stopVoice();
-      playback++;silence();
-      window.speechSynthesis?.cancel();
-      style=voiceSelect.value;
-      toneLabel.hidden=style!=='male';
-      updateVoiceButton();
-      try{localStorage.setItem(voiceKey(),style);info.textContent=assistantName()+' · '+(matchingVoices()[0]?.name||'Preview to check availability');}
-      catch{info.textContent='Voice preference applies to this session.';}
-    };
-    test.onclick=()=>{
-      if(call)stopVoice();
-
-      const name=matchingVoices()[0]?.name||'Loading voices';
-      info.textContent=tone==='neural'&&style==='male'?'Preparing local neural voice. First download may take a minute…':'Playing '+name+'…';
-      const failed=reason=>{if(!call)info.textContent=reason||'No matching voice could play. Check site sound permissions and installed English voices.';};
-      speak('Hi, I’m '+assistantName()+'. Take your time. How can I help today?',fallback=>{if(!call)info.textContent='Preview finished · '+(typeof fallback==='string'?fallback:name);},failed);
-    };
+  const voiceSelect=el('dave-voice'), preview=el('preview-voice'), info=el('preview-info');
+  let previewing=false;
+  function stopPreview(){
+    if(!previewing)return;
+    previewing=false;
+    playback++;
+    silence();
+    window.speechSynthesis?.cancel();
+    preview.textContent='Preview voice';
+    info.textContent='Preview stopped.';
   }
-  let setBrowserMuted;
+  function leaveVoiceSettings(){
+    micCheck.stop();
+    stopPreview();
+  }
+  function setVoice(){
+    voiceSelect.value=style;
+    refreshVoiceChoices();
+    if(toneSelect)toneSelect.parentElement.hidden=style!=='male';
+    el('sample-name').textContent=assistantName();
+    info.textContent=style==='male'&&tone==='neural'?'First use downloads about 120 MB.':
+      matchingVoices()[0]?.name || 'Preview to check availability.';
+    updateVoiceButton();
+  }
+  function loadVoice(reset=false){
+    leaveVoiceSettings();
+    style='male';
+    tone='aman';
+    let saved=true;
+    try{
+      if(reset){
+        localStorage.removeItem(voiceKey());
+        localStorage.removeItem(voiceKey()+'.tone');
+      }else{
+        if(localStorage.getItem(voiceKey())==='female')style='female';
+        const stored=localStorage.getItem(voiceKey()+'.tone')||'aman';
+        if(['auto','neural','aman','eddy','reed'].includes(stored)||stored.startsWith('local:'))tone=stored;
+      }
+    }catch{saved=false;}
+    setVoice();
+    return saved;
+  }
+  toneSelect=el('voice-tone');
+  window.speechSynthesis?.addEventListener?.('voiceschanged',()=>{if(!previewing)setVoice();});
+  toneSelect.onchange=voiceSelect.onchange=event=>{
+    stopPreview();
+    if(call)stopVoice();
+    style=voiceSelect.value;
+    if(event.target===toneSelect)tone=toneSelect.value;
+    setVoice();
+    try{
+      localStorage.setItem(voiceKey(),style);
+      localStorage.setItem(voiceKey()+'.tone',tone);
+    }catch{info.textContent='Voice preference applies to this session.';}
+  };
+  preview.onclick=()=>{
+    if(previewing)return stopPreview();
+    micCheck.stop();
+    if(call)stopVoice();
+    previewing=true;
+    preview.textContent='Stop preview';
+    const name=matchingVoices()[0]?.name||'Loading voices';
+    info.textContent=tone==='neural'&&style==='male'?'Preparing local neural voice…':'Playing '+name+'…';
+    const finish=message=>{
+      previewing=false;
+      preview.textContent='Preview voice';
+      info.textContent=message;
+    };
+    speak('Hi, I’m '+assistantName()+'. Take your time. How can I help today?',
+      used=>finish('Preview finished · '+(used||name)),
+      reason=>finish(reason||'Check site sound permissions and installed English voices.'));
+  };
+  let setBrowserMuted, refreshRealtime;
   function browserVoice(signal) {
     const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
     const status=el('call-status'), button=el('voice-call');
-    if(!Recognition) throw new Error('Browser speech recognition unavailable. Open Dave in Chrome or Safari and allow microphone access.');
+    if(!Recognition) {
+      stopVoice();
+      status.textContent='Speech recognition is unavailable here. Type your question or use a browser with speech support.';
+      el('prompt').focus();
+      return;
+    }
     button.textContent='End voice chat';
     button.setAttribute('aria-pressed','true');
     mute.hidden=false;
     let mic, retryTimer, deadline, retries=0, networkErrors=0;
-    let muted=false, replying=false, local=false, lastReply='';
+    let muted=false, replying=false, local=false;
+    const context=voiceContext(), reminder=reminderDialogue();
+    let turn, previous='', lastSources=[];
     // Each attempt owns its callbacks. Late end/error events must not revive it.
     function releaseMic(){
       clearTimeout(retryTimer);
@@ -379,20 +484,36 @@ export function setupConnections(api, run, submit) {
       clearTimeout(limit);
       clearTimeout(deadline);
       releaseMic();
+      turn?.abort();
       setBrowserMuted=null;
       window.speechSynthesis?.cancel();
     },{once:true});
     function beginTurn(delay=0){
       if(signal.aborted || replying || muted)return;
+      phase('Starting');
       retries=networkErrors=0;
       deadline=setTimeout(()=>finish('No speech for 30 seconds. Start voice chat to try again.'),30000);
       if(delay)retryTimer=setTimeout(listen,delay);
       else listen();
     }
+    interrupt.onclick=()=>{
+      if(signal.aborted || !replying)return;
+      turn?.abort();
+      clearTimeout(deadline);
+      playback++;
+      silence();
+      window.speechSynthesis?.cancel();
+      replying=false;
+      if(muted){
+        phase('Muted');
+        status.textContent='Microphone muted. Unmute to continue.';
+      }else beginTurn();
+    };
     setBrowserMuted=value=>{
       muted=value;
       if(replying)return;
       if(muted){
+        phase('Muted');
         clearTimeout(deadline);
         releaseMic();
         status.textContent='Microphone muted. Unmute to continue.';
@@ -400,6 +521,7 @@ export function setupConnections(api, run, submit) {
     };
     function retry(message){
       releaseMic();
+      phase('Reconnecting');
       status.textContent=message;
       retryTimer=setTimeout(listen,Math.min(3000,500*++retries));
     }
@@ -408,13 +530,14 @@ export function setupConnections(api, run, submit) {
       try{
         const input=mic=new Recognition();
         input.interimResults=true;
-        input.lang='en-US';
+        input.lang=preferences.get().locale;
         if(local)input.processLocally=true;
         const active=()=>mic===input && !signal.aborted;
         input.onstart=()=>{
           if(!active())return;
+          phase('Listening');
           const lead=local?'Listening on this device…':'Listening…';
-          status.textContent=lead+' '+(lastReply || 'Try “Read my tasks” or “What time is it?”');
+          status.textContent=lead+' '+(previous ? 'Ask a follow-up or say “Repeat that”.' : 'Try “Read my tasks” or ask a question.');
         };
         input.onend=()=>{
           if(active())retry('Waiting for speech…');
@@ -427,7 +550,7 @@ export function setupConnections(api, run, submit) {
             input.onend=null;
             if(Recognition.available && 'processLocally' in input){
               try{
-                const result=await Recognition.available({langs:['en-US'],processLocally:true});
+                const result=await Recognition.available({langs:[input.lang],processLocally:true});
                 if(active() && result==='available')local=true;
               }catch{ /* The browser may disallow checking local language packs. */ }
             }
@@ -438,20 +561,23 @@ export function setupConnections(api, run, submit) {
             'not-allowed':'Microphone blocked. Allow microphone access for Dave and try again.',
             'service-not-allowed':'Speech recognition is blocked. Open Dave directly in Chrome or Safari.',
             'audio-capture':'No microphone available. Check the input device and microphone permissions.',
-            'network':'Speech service unavailable. Check your connection or open Dave directly in Chrome.'
+            'network':'Speech recognition could not connect. Check your microphone in Settings, then try a direct Chrome connection or type instead.'
           })[error]||'Speech recognition stopped: '+error);
         };
         input.onresult=event=>{
           if(!active())return;
-          const result=event.results[event.resultIndex??0];
-          const words=result?.[0]?.transcript?.trim();
+          // A recognition attempt ends after one utterance. Keep unchanged final
+          // segments when a later event updates only the interim suffix.
+          const results=Array.from(event.results);
+          const words=results.map(item=>item[0]?.transcript?.trim()).filter(Boolean).join(' ');
           if(!words)return;
-          status.textContent='Heard “'+words+'”';
-          if(result.isFinal===false)return;
+          el('voice-heard').textContent='You · '+words;
+          if(results.some(item=>item.isFinal===false))return;
           replying=true;
           clearTimeout(deadline);
           releaseMic();
-          void answer(words);
+          turn=new AbortController();
+          void answer(words,turn.signal);
         };
         status.textContent='Starting microphone… Allow access if prompted.';
         input.start();
@@ -460,65 +586,94 @@ export function setupConnections(api, run, submit) {
         finish('Could not start speech recognition. '+error.message);
       }
     }
-    function say(message){
+    function say(message, sources=[]){
       if(signal.aborted)return;
+      const current=turn;
+      previous=message;
+      lastSources=sources;
+      phase('Speaking',true);
+      caption.textContent=message;
+      caption.parentElement?.scrollTo(0,0);
+      showSources(sources);
       clearTimeout(deadline);
       deadline=setTimeout(()=>finish('Playback timed out. Check Preview voice in Settings.'),180000);
-      status.textContent=message;
-      speak(message,()=>{
-        if(signal.aborted)return;
+      status.textContent='Interrupt to ask another question.';
+      speak(spokenText(message) || 'I’ve put the link on screen.',()=>{
+        if(signal.aborted || current.signal.aborted)return;
         clearTimeout(deadline);
         replying=false;
-        lastReply=message.length>120?message.slice(0,117)+'…':message;
-        if(muted)status.textContent='Microphone muted. Unmute to continue.';
+        if(muted){phase('Muted');status.textContent='Microphone muted. Unmute to continue.';}
         else beginTurn(350);
-      },()=>finish(message+' · Audio unavailable. Try Preview voice in Settings.'));
+      },()=>{if(!current.signal.aborted)finish(message+' · Audio unavailable. Try Preview voice in Settings.');});
     }
-    async function answer(words){
+    async function answer(words, request){
       try{
-        const query=words.replace(/[.!?]+$/,'');
+        const query=normalizeSpeech(words);
         if(/^(?:stop listening|end voice chat|goodbye (?:dave|andria))$/i.test(query))return finish('Voice chat ended.');
         deadline=setTimeout(()=>finish('Question timed out. Please retry.'),60000);
-        if(/^(hi|hey|hello)( (?:dave|andria|andrea))?$|can you hear me/i.test(query))return say('Hi, I can hear you. Would you like me to read your tasks or reminders?');
-        if(/what time is it|current time|time now/i.test(query))return say(new Date().toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}));
-        if(/what day is it|today.s date/i.test(query))return say(new Date().toLocaleDateString('en-US',{dateStyle:'full'}));
-        const action=command(words);
+        if(/^(repeat( that)?|say that again)$/i.test(query))return say(previous || 'Ask me a question first.',lastSources);
+        if(/^(hi|hey|hello)( (?:dave|andria|andrea))?$|^hear me$/i.test(query))return say('Hi, I can hear you. What would you like to talk about?');
+        if(/^(what time is it|current time|time now)$/i.test(query))return say(new Date().toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}));
+        if(/^(what day is it|(what.s )?today.s date)$/i.test(query))return say(new Date().toLocaleDateString('en-US',{dateStyle:'full'}));
+        const action=reminder(query) || command(query);
+        if(action?.prompt)return say(action.prompt);
+        phase('Thinking',true);
+        caption.textContent='';
+        showSources();
         if(!action){
           status.textContent='Thinking…';
           const fields=el('question').elements;
+          const search=fields.search.checked, memory=fields.memory.checked;
+          const history=context.read(search,memory);
           if(aiReady){
-            const result=await api('/intelligence/ask','POST',{message:words,search_web:fields.search.checked,include_saved_memory:fields.memory.checked},signal);
-            return say(result.answer);
+            const result=await api('/intelligence/ask','POST',{message:words,spoken:true,history,
+              search_web:search,include_saved_memory:memory},request);
+            if(request.aborted)return;
+            context.remember(words,result.answer);
+            return say(result.answer,result.sources);
           }
           const model=window.LanguageModel;
-          if(!fields.search.checked && !fields.memory.checked && model?.availability && await model.availability()==='available'){
-            if(signal.aborted)return;
-            const session=await model.create({signal});
-            try{return say(await session.prompt('Give a short spoken answer in English. '+words,{signal}));}
+          if(!search && !memory && model?.availability && await model.availability()==='available'){
+            if(request.aborted)return;
+            const session=await model.create({signal:request});
+            try{
+              if(request.aborted)return;
+              const reply=await session.prompt('Answer briefly for speech. No web or action tools. Prior exchanges: '+
+                JSON.stringify(history)+'\nCurrent question: '+words,{signal:request});
+              if(request.aborted)return;
+              context.remember(words,reply);
+              return say(reply);
+            }
             finally{session.destroy();}
           }
-          if(signal.aborted)return;
+          if(request.aborted)return;
           if(!el('prompt').value)el('prompt').value=words;
           return say('General AI is unavailable here. Connect an AI provider to answer this question.');
         }
         if(action.path){
           stopVoice();
+          status.textContent='Waiting for your approval. Nothing has been saved.';
           review('Save this '+(action.path==='/tasks'?'task':'reminder')+'?', action.label,async()=>{
+            status.textContent='';
             await api(action.path,'POST',action.body);
             document.dispatchEvent(new Event('refresh-tools'));
             el('notice').textContent='Saved.';
-          });
+          },()=>{status.textContent='Cancelled. Nothing was saved.';},action.path==='/tasks'?'Save task':'Save reminder');
           return;
         }
         status.textContent='Reading your workspace…';
-        const data=await api('/workspace','GET',undefined,signal);
-        if(signal.aborted)return;
+        const data=await api('/workspace','GET',undefined,request);
+        if(request.aborted)return;
         const fmt=t=>new Date(t).toLocaleString();
         const rows=action.list==='tasks'?data.tasks.filter(t=>t.status==='pending').map(t=>t.title):
           action.list==='plan'?(data.plans[0]?.slots??[]).map(t=>t.title+' at '+fmt(t.start)):
           data.reminders.filter(t=>!t.acknowledged).map(t=>t.title+' at '+fmt(t.due_at));
         say(rows.length?rows.slice(0,5).join('. ').slice(0,450):'No entries in your '+action.list+'.');
-      }catch(error){finish(error.message);}
+      }catch(error){
+        if(request.aborted)return;
+        if(!el('prompt').value)el('prompt').value=words;
+        finish(error.message+' You can retry or type your question.');
+      }
     }
     beginTurn();
   }
@@ -530,11 +685,17 @@ export function setupConnections(api, run, submit) {
     mute.setAttribute('aria-pressed', String(muted));
     mute.textContent = muted ? 'Unmute' : 'Mute';
     setBrowserMuted?.(muted);
+    refreshRealtime?.();
   };
   function stopVoice() {
     playback++;silence();
     call?.abort();
     call = null;
+    refreshRealtime=null;
+    voicePanel.hidden=true;
+    interrupt.onclick=null;
+    caption.textContent=el('voice-heard').textContent='';
+    showSources();
     mute.hidden = true;
     mute.setAttribute('aria-pressed','false');
     mute.textContent = 'Mute';
@@ -547,12 +708,14 @@ export function setupConnections(api, run, submit) {
     el('call-status').textContent='';
   }
   el('voice-call').onclick=run(async()=>{
+    micCheck.stop();
     if(call) { stopVoice(); el('call-status').textContent='Microphone stopped.'; return; }
     if(el('dictate').disabled){el('call-status').textContent='Finish dictation before starting voice chat.';return;}
     playback++;
     silence();
     window.speechSynthesis?.cancel();
     const attempt = call = new AbortController();
+    phase('Connecting');
     const {signal} = attempt;
     const dictate=el('dictate'), wasHidden=dictate.hidden;
     dictate.hidden=dictate.disabled=true;
@@ -575,38 +738,132 @@ export function setupConnections(api, run, submit) {
       stream=input;
       mute.hidden=false;
       peer=new RTCPeerConnection();
-      peer.ontrack=event=>{if(signal.aborted) return;el('voice-audio').srcObject=event.streams[0];};
+      peer.ontrack=event=>{
+        if(signal.aborted) return;
+        el('voice-audio').volume=preferences.get().volume/100;
+        el('voice-audio').srcObject=event.streams[0];
+      };
       stream.getTracks().forEach(track=>peer.addTrack(track,stream));
       const channel=peer.createDataChannel('oai-events');
+      let responding=false, playing=false, thinking=false, reviewing=false, reconnecting=false;
+      const seenCalls=new Set(), abandoned=new Set();
+      let responseId;
+      function renderCall(){
+        if(signal.aborted)return;
+        const muted=mute.getAttribute('aria-pressed')==='true';
+        if(reconnecting)return phase('Reconnecting');
+        if(reviewing)return phase('Awaiting approval');
+        if(playing)return phase('Speaking',true);
+        if(thinking || responding)return phase('Thinking',responding);
+        phase(muted?'Muted':'Listening');
+      }
+      refreshRealtime=renderCall;
+      function pauseForReview(value){
+        reviewing=value;
+        for(const track of input.getTracks())track.enabled=!signal.aborted && !value && !reconnecting && mute.getAttribute('aria-pressed')!=='true';
+        renderCall();
+      }
+      function discardReview(){
+        if(!reviewing)return;
+        pendingAction=pendingCancel=null;
+        el('action-review').close();
+        pauseForReview(false);
+      }
+      function interrupted(){
+        if(responseId)abandoned.add(responseId);
+        responding=playing=thinking=false;
+        caption.textContent='';
+        renderCall();
+      }
+      interrupt.onclick=()=>{
+        if(signal.aborted || reviewing || channel.readyState!=='open')return;
+        if(responding)channel.send(JSON.stringify({type:'response.cancel'}));
+        if(playing)channel.send(JSON.stringify({type:'output_audio_buffer.clear'}));
+        interrupted();
+      };
       channel.onmessage=event=>{
-        if(signal.aborted) return;
-        const message=JSON.parse(event.data);
+        if(signal.aborted || reconnecting)return;
+        let message;
+        try{message=JSON.parse(event.data);}catch{return;}
+        if(!message || typeof message.type!=='string')return;
+        const id=message.response_id || message.response?.id;
+        if(id && abandoned.has(id))return;
+        switch(message.type){
+          case 'input_audio_buffer.speech_started':
+            if(playing || responding)interrupted();
+            thinking=false;
+            break;
+          case 'input_audio_buffer.speech_stopped':thinking=true;break;
+          case 'response.created':
+            responseId=id;
+            responding=true;
+            caption.textContent='';
+            break;
+          case 'response.output_audio_transcript.delta':
+            if(typeof message.delta==='string')caption.textContent=(caption.textContent+message.delta).slice(-4000);
+            break;
+          case 'output_audio_buffer.started':playing=true;break;
+          case 'output_audio_buffer.cleared':
+          case 'output_audio_buffer.stopped':playing=false;break;
+          case 'response.done':
+            if(id && responseId && id!==responseId)return;
+            responding=thinking=false;
+            if(message.response?.status==='failed')el('call-status').textContent='Dave couldn’t finish that response. Try again or type your question.';
+            break;
+          case 'error':
+            responding=playing=thinking=false;
+            el('call-status').textContent='There was a voice connection error. Try again or type your question.';
+            break;
+        }
+        renderCall();
         if(message.type==='response.function_call_arguments.done') {
+          if(typeof message.call_id!=='string' || !message.call_id || seenCalls.has(message.call_id))return;
+          seenCalls.add(message.call_id);
           const paths={create_task:'/tasks',create_reminder:'/reminders',save_memory:'/memories',create_calendar_event:'/integrations/calendar'};
-          const reply=output=>{if(channel.readyState==='open'){channel.send(JSON.stringify({type:'conversation.item.create',item:{type:'function_call_output',call_id:message.call_id,output:JSON.stringify(output)}}));channel.send(JSON.stringify({type:'response.create'}));}};
+          const reply=output=>{
+            if(signal.aborted || channel.readyState!=='open')return;
+            channel.send(JSON.stringify({type:'conversation.item.create',item:{type:'function_call_output',call_id:message.call_id,output:JSON.stringify(output)}}));
+            channel.send(JSON.stringify({type:'response.create'}));
+          };
           if(!Object.hasOwn(paths,message.name)) { reply({error:'Unsupported action'}); return; }
+          if(pendingAction){reply({cancelled:true});return;}
           let args;
           try {args=JSON.parse(message.arguments);} catch {reply({error:'Invalid action arguments'});return;}
+          if(!args || Array.isArray(args) || typeof args!=='object'){reply({error:'Invalid action arguments'});return;}
+          pauseForReview(true);
           review('Approve Dave’s action?', `${message.name.replaceAll('_',' ')}\n\n${JSON.stringify(args,null,2)}`,async()=>{
-            if(signal.aborted) return;
-            try {const result=await api(paths[message.name],'POST',args);reply({success:true,result});if(!signal.aborted) document.dispatchEvent(new Event('refresh-tools'));}
+            pauseForReview(false);
+            if(signal.aborted || reconnecting || channel.readyState!=='open')return;
+            try {await api(paths[message.name],'POST',args);reply({success:true});if(!signal.aborted) document.dispatchEvent(new Event('refresh-tools'));}
             catch(error) {reply({error:error.message});throw error;}
-          },()=>reply({cancelled:true}));
+          },()=>{pauseForReview(false);reply({cancelled:true});},
+          {create_task:'Save task',create_reminder:'Save reminder',save_memory:'Save memory',create_calendar_event:'Create calendar event'}[message.name]);
         }
-        if(message.type==='error') el('call-status').textContent=message.error?.message || 'Voice provider error.';
       };
       let reconnectTimer;
-      signal.addEventListener('abort',()=>clearTimeout(reconnectTimer),{once:true});
+      signal.addEventListener('abort',()=>{
+        clearTimeout(reconnectTimer);
+        discardReview();
+        channel.onmessage=channel.onclose=null;
+      },{once:true});
       function lostConnection(){
         if(signal.aborted)return;
         stopVoice();
         el('call-status').textContent='Voice connection lost. Try calling again.';
       }
+      channel.onclose=lostConnection;
       peer.onconnectionstatechange=()=>{
         clearTimeout(reconnectTimer);
         if(signal.aborted) return;
-        if(peer.connectionState==='connected') el('call-status').textContent='Connected — speak naturally. Dave’s voice is AI-generated. Up to 500 output tokens per reply. This call ends after 10 minutes.';
+        if(peer.connectionState==='connected'){
+          reconnecting=false;
+          pauseForReview(reviewing);
+          el('call-status').textContent='AI-generated voice · Speak to interrupt · 10-minute call limit.';
+        }
         if(peer.connectionState==='disconnected'){
+          reconnecting=true;
+          discardReview();
+          pauseForReview(false);
           el('call-status').textContent='Voice disconnected. Reconnecting…';
           reconnectTimer=setTimeout(lostConnection,10000);
         }
@@ -616,7 +873,8 @@ export function setupConnections(api, run, submit) {
       if(signal.aborted) return;
       await peer.setLocalDescription(offer);
       if(signal.aborted) return;
-      const result=await api('/voice/session','POST',{sdp:offer.sdp,include_saved_memory:el('question').elements.memory.checked},signal);
+      const result=await api('/voice/session','POST',{sdp:offer.sdp,delivery:preferences.get().delivery,
+        include_saved_memory:el('question').elements.memory.checked},signal);
       if(signal.aborted) return;
       await peer.setRemoteDescription({type:'answer',sdp:result.sdp});
       if(signal.aborted) return;
@@ -625,9 +883,26 @@ export function setupConnections(api, run, submit) {
       timeout=setTimeout(stopVoice,10*60*1000);
     } catch(error) {if(signal.aborted) return; stopVoice();el('call-status').textContent=error.message;el('voice-call').textContent='Retry microphone';throw error;}
   });
-  el('enable-alarms').onclick=run(async()=>{
-    if(!audioContext) audioContext=new AudioContext();
-    await audioContext.resume(); el('notice').textContent='Alarm sound enabled while this page remains open.';
+  function alarmLabel(){
+    const armed=audioContext?.state==='running';
+    el('settings-alarm').textContent=armed?'Disable sound':'Enable sound';
+    el('settings-alarm').setAttribute('aria-pressed',String(armed));
+    el('enable-alarms').textContent=(armed?'Disable':'Enable')+' browser alarm sound';
+  }
+  el('settings-alarm').onclick=el('enable-alarms').onclick=run(async()=>{
+    const output=el('settings').open?el('settings-status'):el('notice');
+    try{
+      if(audioContext?.state==='running'){
+        await audioContext.close();
+        audioContext=null;
+        output.textContent='Alarm sound disabled.';
+      }else{
+        audioContext ||= new AudioContext();
+        await audioContext.resume();
+        output.textContent='Alarm sound enabled while this page remains open.';
+      }
+    }catch{output.textContent='This browser could not change alarm sound.';}
+    alarmLabel();
   });
   function alarm(due) {
     if(!audioContext || audioContext.state!=='running') return;
@@ -641,16 +916,26 @@ export function setupConnections(api, run, submit) {
     }
   }
   function stop() {
+    statusVersion++;
+    notificationValues=null;
+    leaveVoiceSettings();
+    window.speechSynthesis?.cancel();
+    tone='aman';
+    el('preview-info').textContent='';
+    for(const id of ['security-email','security-phone','app-google','app-mobile','app-line','app-model'])el(id).textContent='';
+    el('mic-result').textContent='Six-second input check. No audio is saved or sent.';
     useBrowser=false; aiReady=false; style='male'; stopVoice(); alarmed.clear(); pendingAction=null; pendingCancel=null;
     el('action-review').close();
     inboxVersion++;
     for(const item of document.querySelectorAll('.connections details')) item.open=false;
     for(const id of ['reception-inbox','line-status','phone-status','inbox','calendar-events','campaign-list','delivery-list','connection-status']) el(id).replaceChildren();
     if(audioContext) {void audioContext.close();audioContext=null;}
+    alarmLabel();
   }
-  window.addEventListener('pagehide',stopVoice);
+  window.addEventListener('pagehide',()=>{micCheck.stop();stopVoice();});
   document.addEventListener?.('visibilitychange',()=>{
-    if(document.hidden && call && !peer) {
+    if(document.hidden)leaveVoiceSettings();
+    if(document.hidden && call) {
       stopVoice();
       el('call-status').textContent='Voice chat stopped when you left this tab.';
     }
@@ -665,5 +950,8 @@ export function setupConnections(api, run, submit) {
       el('notice').textContent='You have been unsubscribed.';
     });
   }
-  return {load,stop,alarm,armed:()=>audioContext?.state==="running"};
+  return {load,stop,alarm,loadVoice,leaveVoiceSettings,armed:()=>audioContext?.state==="running",
+    refreshDelivery(){stopPreview();setVoice();},
+    resetNotifications(){if(notificationValues)applyNotificationForm(notificationValues);}
+  };
 }

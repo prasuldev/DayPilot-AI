@@ -1,12 +1,16 @@
 import { setupChat } from "./chat.js";
 import { setupConnections } from "./connections.js";
-import { buildAgenda, profileLabel } from "./overview.js";
+import { buildAgenda } from "./overview.js";
+import { setupSettings } from "./settings.js";
+import { devicePreferences } from "./preferences.js";
 
 const byId = (id) => document.getElementById(id);
 const notice = byId("notice");
 let workspaceVersion = 0;
-const chat = setupChat(api, run);
-const connections = setupConnections(api, run, submit);
+const preferences = devicePreferences();
+const chat = setupChat(api, run, preferences);
+const connections = setupConnections(api, run, submit, preferences);
+const settings = setupSettings(api, preferences, chat, connections);
 
 async function api(path, method = "GET", data, signal) {
   const response = await fetch("." + path, {
@@ -109,26 +113,25 @@ function displayToday() {
 }
 
 function overview(data, plan) {
-  const { name, initials } = profileLabel(data.email);
-  byId("profile-name").textContent = name;
-  byId("initial").textContent = initials;
   schedule = buildAgenda(data.tasks, data.reminders, plan?.slots);
   displayToday();
 }
 
 async function load(initialConfig) {
+  const version = workspaceVersion;
   let data;
   try {
     data = await api("/workspace");
+    if (version !== workspaceVersion) return;
   } catch (error) {
+    if (version !== workspaceVersion) return;
     if (error.status !== 401) throw error;
     if (initialConfig instanceof Promise) await initialConfig;
     byId("workspace").hidden = true;
     byId("auth-shell").hidden = false;
     workspaceVersion += 1;
     chat.reset();
-    byId("settings").close();
-    byId("settings-email").textContent = "";
+    settings.clear();
     connections.stop();
     schedule = [];
     byId("notifications").removeAttribute("data-due");
@@ -140,10 +143,18 @@ async function load(initialConfig) {
     return;
   }
 
-  const entering = byId("workspace").hidden;
+  const switched = !byId("workspace").hidden && byId("account").textContent !== data.email;
+  if (switched) {
+    workspaceVersion++;
+    chat.reset();
+    connections.stop();
+    settings.clear();
+  }
+  const entering = byId("workspace").hidden || switched;
   byId("auth-shell").hidden = true;
   byId("workspace").hidden = false;
   byId("account").textContent = data.email;
+  settings.load(data, entering);
   items("tasks", data.tasks, (task) => `${task.minutes} min · ${task.priority} priority · ${task.status}`, {
     label: (task) => task.status === "pending" ? "Complete" : "Reopen",
     execute: (task) => api(`/tasks/${task.id}`, "PATCH", { status: task.status === "pending" ? "completed" : "pending" }),
@@ -337,6 +348,7 @@ if (recognition) {
   let dictationVersion;
   dictate.addEventListener("click", run(() => {
     dictationVersion = workspaceVersion;
+    dictation.lang = preferences.get().locale;
     dictation.start();
     dictate.disabled = true;
   }));
@@ -349,10 +361,6 @@ if (recognition) {
   dictation.onend = () => { dictate.disabled = false; };
 }
 
-byId("settings-open").onclick = () => {
-  byId("settings-email").textContent = byId("account").textContent;
-  byId("settings").showModal();
-};
 const theme = byId("theme");
 function applyTheme(value) {
   theme.value = value;
@@ -390,4 +398,15 @@ void run(async () => {
   if (resetToken) { showRecovery(); await config; }
   else await Promise.all([config, load(config)]);
 })();
-window.setInterval(() => { if (!document.hidden || connections.armed()) void showDue().catch(() => {}); }, 15000);
+async function checkSessionAndReminders() {
+  const version = workspaceVersion;
+  try {
+    await showDue();
+  } catch (error) {
+    if (error.status === 401 && version === workspaceVersion) await run(load)();
+  }
+}
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) void checkSessionAndReminders();
+});
+window.setInterval(() => { if (!document.hidden || connections.armed()) void checkSessionAndReminders(); }, 15000);

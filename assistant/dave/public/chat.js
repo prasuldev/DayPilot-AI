@@ -1,6 +1,6 @@
 const byId = (id) => document.getElementById(id);
 
-export function setupChat(api, run) {
+export function setupChat(api, run, preferences) {
   const composer = byId("question");
   const prompt = byId("prompt");
   const sendButton = byId("send-message");
@@ -300,7 +300,7 @@ export function setupChat(api, run) {
     }
   });
   prompt.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing && preferences.get().enter) {
       event.preventDefault();
       if (!sendButton.disabled) composer.requestSubmit();
     }
@@ -357,5 +357,10 @@ export function setupChat(api, run) {
   }));
 
 
-  return { reset, refreshSidebar };
+  function searchChats() {
+    setSidebar(true);
+    if (byId("chat-search").hidden) byId("search-toggle").click();
+    byId("chat-search").focus();
+  }
+  return { reset, refreshSidebar, panel, searchChats };
 }
