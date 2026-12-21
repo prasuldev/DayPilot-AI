@@ -8,7 +8,7 @@ export function normalize(raw) {
   const volume = raw?.volume;
   return {
     delivery,
-    speed: Number.isInteger(speed) && speed >= 75 && speed <= 125 ? speed : speeds[delivery],
+    speed: Number.isInteger(speed) && speed >= 60 && speed <= 125 ? speed : speeds[delivery],
     volume: Number.isInteger(volume) && volume >= 10 && volume <= 100 ? volume : 100,
     locale: oneOf(raw?.locale, ["en-US", "en-IN", "en-GB", "en-AU"]),
     accent: oneOf(raw?.accent, ["violet", "blue", "teal", "rose", "amber"]),

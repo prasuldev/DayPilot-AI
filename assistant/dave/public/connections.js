@@ -81,6 +81,13 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
   }
   const voiceKey=()=> 'dave.voice.'+el('account').textContent;
   let tone='aman',toneSelect;
+  const speakers=new Map([
+    ['neural',{name:'George',id:'bm_george'}],
+    ['neural-heart',{name:'Heart',id:'af_heart'}],
+    ['neural-michael',{name:'Michael',id:'am_michael'}],
+    ['neural-fenrir',{name:'Fenrir',id:'am_fenrir'}],
+  ]);
+  const selectedSpeaker=()=>style==='male' ? speakers.get(tone) : undefined;
   const installedVoices=()=> (window.speechSynthesis?.getVoices?.()||[]).filter(v=>/^en/i.test(v.lang) && v.localService!==false);
   const installedId=voice=>'local:'+(voice.voiceURI || voice.name);
   function refreshVoiceChoices(){
@@ -91,7 +98,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
       const preferred=installedVoices().find(voice=>voice.name.toLowerCase().split(/[^a-z]+/).includes(tone));
       if(preferred)tone=installedId(preferred);
     }
-    choices.set('neural','Soft neural · local download (~120 MB)');
+    for(const [value,speaker] of speakers)choices.set(value,'Neural · '+speaker.name);
     toneSelect.replaceChildren(...Array.from(choices,([value,label])=>new Option(label,value)));
     toneSelect.value=choices.has(tone)?tone:'auto';
   }
@@ -275,18 +282,23 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
   el('load-campaigns').onclick=run(campaigns);
   submit('campaign',async data=>{await api('/admin/campaigns','POST',Object.fromEntries(data));el('campaign').reset();await campaigns();});
   let playback=0;
-  let engine,context,source,watch;
+  let engine,context,source,watch,neuralReady=false,rendering=false;
   function silence(){
     clearTimeout(watch);
     if(source){source.onended=null;source.stop();source=null;}
+    if(engine && rendering){
+      engine.terminate();engine=null;rendering=neuralReady=false;
+    }
   }
-  async function neural(text,id,done,failed){
+  async function neural(text,id,speaker,done,failed){
     const chunks=speechSegments(text,185);
+    const {speed,volume,delivery}=preferences.get();
+    const soft=delivery==='soft';
     function fail(reason){
       if(id!==playback)return;
       clearTimeout(watch);
-      engine?.terminate();engine=null;
-      failed(reason);
+      engine?.terminate();engine=null;rendering=neuralReady=false;
+      failed(reason,chunks.join(''));
     }
     try{
       context ||= new AudioContext();
@@ -296,29 +308,57 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
       engine.onerror=()=>fail('Voice engine could not load.');
       function next(){
         if(id!==playback)return;
-        if(!chunks.length){done('Soft neural');return;}
+        if(!chunks.length){done('Neural · '+speaker.name);return;}
         watch=setTimeout(()=>fail('Voice download timed out.'),150000);
-        engine.postMessage({id,text:chunks.shift(),speed:preferences.get().speed/100});
+        rendering=true;
+        engine.postMessage({id,text:chunks[0],voice:speaker.id,speed:speed/100,soft,preview:previewing});
       }
       engine.onmessage=({data})=>{
         if(data.id!==id||id!==playback)return;
+        if(Number.isFinite(data.percent)||data.generating){
+          if(previewing)info.textContent=data.generating?'Preparing speech…':'Loading Soft neural · '+data.percent+'%';
+          return;
+        }
         clearTimeout(watch);
         if(data.error)return fail(data.error);
         try{
+          if(!data.samples?.length)return fail('Soft neural returned no audio.');
+          rendering=false;
+          neuralReady=true;
           const buffer=context.createBuffer(1,data.samples.length,data.rate||24000);
           buffer.copyToChannel(data.samples,0);
           source=context.createBufferSource();
           source.buffer=buffer;
           const gain=context.createGain();
-          const level=0.76*preferences.get().volume/100;
+          const level=0.76*volume/100;
           const now=context.currentTime, fade=Math.min(0.014,buffer.duration/3);
           gain.gain.setValueAtTime(0,now);
           gain.gain.linearRampToValueAtTime(level,now+fade);
           gain.gain.setValueAtTime(level,now+buffer.duration-fade);
           gain.gain.linearRampToValueAtTime(0,now+buffer.duration);
-          source.connect(gain).connect(context.destination);
-          source.onended=()=>{source=null;next();};
+          if(soft){
+            // Tame sibilants and sharp peaks without shifting the voice's pitch.
+            const warmth=context.createBiquadFilter();
+            warmth.type='highshelf';
+            warmth.frequency.value=2950;
+            warmth.gain.value=-7;
+            const presence=context.createBiquadFilter();
+            presence.type='peaking';
+            presence.frequency.value=2150;
+            presence.Q.value=0.9;
+            presence.gain.value=-3;
+            const peaks=context.createDynamicsCompressor();
+            peaks.threshold.value=-15;
+            peaks.knee.value=12;
+            peaks.ratio.value=2;
+            peaks.attack.value=0.005;
+            peaks.release.value=0.15;
+            source.connect(presence).connect(warmth).connect(peaks).connect(gain);
+          }else source.connect(gain);
+          gain.connect(context.destination);
+          source.onended=()=>{source=null;chunks.shift();next();};
           source.start();
+          if(previewing)info.textContent='Playing Neural · '+speaker.name+'…';
         }catch{fail('Audio playback failed.');}
       };
       next();
@@ -326,9 +366,16 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
   }
   function speak(text,done,failed) {
     silence();
-    if(tone==='neural'&&style==='male'){
+    const speaker=selectedSpeaker();
+    if(speaker){
       window.speechSynthesis?.cancel();
-      return neural(text,++playback,done,reason=>deviceSpeech(text,done,()=>failed(reason)));
+      const sample=previewing;
+      return neural(text,++playback,speaker,done,(reason,remaining)=>{
+        if(sample)return failed(reason);
+        const message='Soft neural unavailable. Using an installed voice.';
+        el('call-status').textContent=info.textContent=message;
+        deviceSpeech(remaining,name=>done(name+' (installed fallback)'),()=>failed(reason));
+      });
     }
     deviceSpeech(text,done,failed);
   }
@@ -396,7 +443,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     refreshVoiceChoices();
     if(toneSelect)toneSelect.parentElement.hidden=style!=='male';
     el('sample-name').textContent=assistantName();
-    info.textContent=style==='male'&&tone==='neural'?'First use downloads about 120 MB.':
+    info.textContent=selectedSpeaker()?(neuralReady?'Neural · '+selectedSpeaker().name:'First use downloads about 120 MB.'):
       matchingVoices()[0]?.name || 'Preview to check availability.';
     updateVoiceButton();
   }
@@ -412,7 +459,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
       }else{
         if(localStorage.getItem(voiceKey())==='female')style='female';
         const stored=localStorage.getItem(voiceKey()+'.tone')||'aman';
-        if(['auto','neural','aman','eddy','reed'].includes(stored)||stored.startsWith('local:'))tone=stored;
+        if(speakers.has(stored)||['auto','aman','eddy','reed'].includes(stored)||stored.startsWith('local:'))tone=stored;
       }
     }catch{saved=false;}
     setVoice();
@@ -438,7 +485,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     previewing=true;
     preview.textContent='Stop preview';
     const name=matchingVoices()[0]?.name||'Loading voices';
-    info.textContent=tone==='neural'&&style==='male'?'Preparing local neural voice…':'Playing '+name+'…';
+    info.textContent=selectedSpeaker()?'Preparing Neural · '+selectedSpeaker().name+'…':'Playing '+name+'…';
     const finish=message=>{
       previewing=false;
       preview.textContent='Preview voice';
