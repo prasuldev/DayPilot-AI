@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {setupConnections} from '../dave/public/connections.js';
-import {command, normalizeSpeech, reminderDialogue, spokenText, voiceContext} from '../dave/public/voice-dialogue.js';
+import {clockReply, command, listReply, normalizeSpeech, reminderDialogue, spokenText, voiceContext} from '../dave/public/voice-dialogue.js';
 
 function fixture() {
   const nodes = new Map();
@@ -630,4 +630,47 @@ test('a brief WebRTC disconnect recovers, a prolonged one releases the mic',asyn
   assert.equal(stopped,true);
   assert.match(el('call-status').textContent,/lost/);
   delete globalThis.RTCPeerConnection;
+});
+
+test('browser speech keeps the transcript and recovers after exhausted credits', async t=>{
+  const f=await browserFixture(t,async()=>{
+    throw Object.assign(new Error('OpenAI API credits are exhausted.'),{status:502});
+  },true);
+  f.inputs[0].hear('Tell me a story');
+  await settled();
+  assert.equal(f.el('voice-heard').textContent,'You · Tell me a story');
+  assert.match(f.replies[0].text,/credits/);
+  assert.equal(f.button['aria-pressed'],'true');
+  f.replies[0].onend();
+  t.mock.timers.tick(350);
+  f.inputs[1].hear('Hai Dave');
+  assert.match(f.replies[1].text,/hear you/);
+  await f.button.onclick();
+});
+
+test('typed and spoken time and list queries only read the requested items',()=>{
+  const now=new Date(2026,11,22,15,3);
+  assert.match(clockReply(normalizeSpeech('Dave, what time is it?'),now),/3:03/);
+  assert.match(clockReply('What’s today’s date',now),/December 22/);
+  assert.equal(clockReply('What time is it in Paris',now),null);
+  const data={tasks:[{title:'Visible',status:'pending'},{title:'Hidden',status:'completed'}]};
+  assert.equal(listReply(command(normalizeSpeech('Show my tasks')).list,data),'Visible');
+  assert.match(listReply('reminders',{reminders:[]}),/no pending reminders/);
+});
+
+test('a failed Realtime session offers a separate choice without restarting the mic',async()=>{
+  const el=fixture();
+  window.SpeechRecognition=class {};
+  let opened=0;
+  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{mediaDevices:{
+    getUserMedia:async()=>{opened++;throw Object.assign(new Error('AI unavailable.'),{status:502});}
+  }}});
+  setupConnections(async()=>({available:{voice:true},email_verified:true}),fn=>fn,()=>{});
+  await el('voice-call').onclick();
+  assert.equal(el('switch-browser').hidden,false);
+  el('switch-browser').onclick();
+  assert.equal(el('voice-route').value,'browser');
+  assert.equal(el('switch-browser').hidden,true);
+  assert.equal(el('voice-call')['aria-pressed'],'false');
+  assert.equal(opened,1);
 });

@@ -1,3 +1,5 @@
+import {clockReply, command, listReply, normalizeSpeech} from "./voice-dialogue.js";
+
 const byId = (id) => document.getElementById(id);
 
 export function setupChat(api, run, preferences) {
@@ -101,7 +103,8 @@ export function setupChat(api, run, preferences) {
     name.textContent = role === "user" ? "You" : "Dave";
     const content = document.createElement("p");
     content.className = "message-body";
-    content.textContent = topic ? "I can check Wikipedia. Only the topic below will be sent." : body;
+    content.textContent = topic ? (body.startsWith("OpenAI") ? body + " " : "") +
+      "I can check Wikipedia. Only the topic below will be sent." : body;
     li.append(name, content);
     if (topic) {
       const lookup = document.createElement("button");
@@ -252,6 +255,20 @@ export function setupChat(api, run, preferences) {
     status.textContent = "";
     showConversation();
     try {
+      // Personal lists stay in this tab, outside saved chats and future AI requests.
+      if (!wiki && !data.has("search")) {
+        const query = normalizeSpeech(text);
+        const list = command(query)?.list;
+        const clock = clockReply(query);
+        if (list || clock) {
+          const answer = clock || listReply(list, await api("/workspace"));
+          if (version === accountVersion && selection === selectionVersion) {
+            turns.push({id: Symbol(), prompt: text, answer, temporary: true});
+            status.textContent = "This reply is only visible in this tab.";
+          }
+          return;
+        }
+      }
       if (!id) {
         const created = await api("/conversations", "POST");
         if (version !== accountVersion) return;
@@ -272,7 +289,8 @@ export function setupChat(api, run, preferences) {
         const position = turns.findIndex((turn) => turn.id === result.id);
         if (position === -1) turns.push(result);
         else turns[position] = result;
-        status.textContent = result.suggested_topic ? "" : result.error ?? "";
+        // The response already displays the provider's error and any recovery action.
+        status.textContent = "";
       }
       const item = conversations.find(entry => entry.id === id);
       if (item) {

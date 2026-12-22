@@ -1,5 +1,5 @@
 import { liveLimitMessage, startVoiceSample } from './voice-sample.js';
-import { command, normalizeSpeech, reminderDialogue, speechSegments, spokenText, voiceContext } from './voice-dialogue.js';
+import { clockReply, command, listReply, normalizeSpeech, reminderDialogue, speechSegments, spokenText, voiceContext } from './voice-dialogue.js';
 import { microphoneCheck } from './sound-check.js';
 import { devicePreferences } from './preferences.js';
 
@@ -76,8 +76,19 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
   });
   let useBrowser=false, aiReady=false, style='male';
   const route=el('voice-route');
+  const switchBrowser=el('switch-browser');
+  switchBrowser.onclick=()=>{
+    route.value='browser';
+    route.onchange();
+    updateVoiceButton();
+    el('voice-call').focus?.();
+  };
   function updateRoute(){
+    switchBrowser.hidden=true;
     const browser=useBrowser || route.value==='browser';
+    el('voice-scope').textContent=browser?
+      'Browser chat and read-aloud use your selected voice. Young Dave is a lighter neural voice. An installed voice is used if playback fails.':
+      'Realtime uses an OpenAI voice with your pace and delivery. Young Dave requests a lighter, youthful tone. Preview voice and read-aloud use local speech. Preview live uses the call voice.';
     el('voice-route-note').textContent=browser?
       'Use your selected speaker. Your browser may process speech. General AI questions still use OpenAI when configured.':
       'Metered live conversation. If it’s unavailable, choose Browser voice for tasks, reminders and calculations.';
@@ -172,9 +183,6 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     el('app-line').textContent=s.reception.ready?
       'Calls '+(s.reception.calls?'on':'off')+' · WhatsApp '+(s.reception.whatsapp?'on':'off'):'No active line';
     updateRoute();
-    el('voice-scope').textContent=useBrowser?
-      'Browser chat and read-aloud use your selected voice. Young Dave is a lighter neural voice. An installed voice is used if playback fails.':
-      'Realtime uses an OpenAI voice with your pace and delivery. Young Dave requests a lighter, youthful tone. Preview voice and read-aloud use local speech. Preview live uses the call voice.';
     if(!call && useBrowser && !el('call-status').textContent) el('call-status').textContent='Browser voice · Dave listens after each reply. Your browser provider may process speech.';
     el('connection-status').textContent = `Email ${s.email_verified ? 'verified' : 'not verified'} · Mobile ${s.phone_verified ? 'verified' : 'not verified'} · Google ${s.google_connected ? 'connected' : 'not connected'}. Available: ${Object.entries(s.available).filter(([,v]) => v).map(([k]) => k).join(', ') || 'No external providers connected yet'}.`;
     el('google-tools').hidden = !s.google_connected;
@@ -745,9 +753,9 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
         if(/^(?:stop listening|end voice chat|goodbye (?:dave|andria))$/i.test(query))return finish('Voice chat ended.');
         deadline=setTimeout(()=>finish('Question timed out. Please retry.'),60000);
         if(/^(repeat( that)?|say that again)$/i.test(query))return say(previous || 'Ask me a question first.',lastSources);
-        if(/^(hi|hey|hello)( (?:dave|andria|andrea))?$|^hear me$/i.test(query))return say('Hi, I can hear you. What would you like to talk about?');
-        if(/^(what time is it|current time|time now)$/i.test(query))return say(new Date().toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}));
-        if(/^(what day is it|(what.s )?today.s date)$/i.test(query))return say(new Date().toLocaleDateString('en-US',{dateStyle:'full'}));
+        if(/^(hi|hai|hey|hello)( (?:dave|andria|andrea))?$|^hear me( now)?$/i.test(query))return say('Hi, I can hear you. What would you like to talk about?');
+        const clock=clockReply(query);
+        if(clock)return say(clock);
         const action=reminder(query) || command(query);
         if(action?.prompt)return say(action.prompt);
         phase('Thinking',true);
@@ -806,13 +814,14 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
         status.textContent='Reading your workspace…';
         const data=await api('/workspace','GET',undefined,request);
         if(request.aborted)return;
-        const fmt=t=>new Date(t).toLocaleString();
-        const rows=action.list==='tasks'?data.tasks.filter(t=>t.status==='pending').map(t=>t.title):
-          action.list==='plan'?(data.plans[0]?.slots??[]).map(t=>t.title+' at '+fmt(t.start)):
-          data.reminders.filter(t=>!t.acknowledged).map(t=>t.title+' at '+fmt(t.due_at));
-        say(rows.length?rows.slice(0,5).join('. ').slice(0,450):'No entries in your '+action.list+'.');
+        say(listReply(action.list,data));
       }catch(error){
         if(request.aborted)return;
+        if(error.status===502 || error.status===503){
+          const reason=/credits are exhausted|API billing|quota is unavailable/i.test(error.message)
+            ? 'OpenAI credits are unavailable.' : 'I couldn’t get an AI reply.';
+          return say(reason+' I can still read your tasks, check reminders or do a calculation.');
+        }
         if(!el('prompt').value)el('prompt').value=words;
         finish(error.message+' You can retry or type your question.');
       }
@@ -866,6 +875,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
       dictate.disabled=false;
       dictate.hidden=wasHidden;
     },{once:true});
+    switchBrowser.hidden=true;
     el('voice-call').textContent='Cancel call';
     el('call-status').textContent='Connecting voice…';
     try {
@@ -1036,7 +1046,9 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     } catch(error) {
       if(signal.aborted)return;
       stopVoice();
-      el('call-status').textContent=error.message+(error.status===502?' For basic commands, choose Browser voice in Settings → Voice.':'');
+      const offerBrowser=[502,503,504].includes(error.status) && !!(window.SpeechRecognition||window.webkitSpeechRecognition);
+      switchBrowser.hidden=!offerBrowser;
+      el('call-status').textContent=error.message+(offerBrowser?' Your browser can process speech for basic requests.':'');
       el('voice-call').textContent=error.name==='NotAllowedError'?'Retry microphone':'Retry call';
     }
   });
@@ -1074,6 +1086,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
   }
   function stop() {
     statusVersion++;
+    switchBrowser.hidden=true;
     notificationValues=null;
     leaveVoiceSettings();
     window.speechSynthesis?.cancel();

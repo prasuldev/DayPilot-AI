@@ -29,6 +29,27 @@ export function command(q) {
   return null;
 }
 
+export function clockReply(q, now = new Date()) {
+  const query = q.replaceAll("’", "'");
+  if (/^(?:what time is it(?: now)?|(?:what's |what is (?:the )?)?(?:current time|time now|the time)|tell me the time)$/i.test(query))
+    return now.toLocaleTimeString("en-US", {hour:"numeric", minute:"2-digit"});
+  if (/^(?:what day is it(?: today)?|(?:what's |what is )?today's date|what is the date(?: today)?|what day is today)$/i.test(query))
+    return now.toLocaleDateString("en-US", {dateStyle:"full"});
+  return null;
+}
+
+// Only render these rows in the current tab. Never add them to model history.
+export function listReply(list, data) {
+  const fmt = t => new Date(t).toLocaleString();
+  const rows = list === "tasks" ? data.tasks.filter(t => t.status === "pending").map(t => t.title) :
+    list === "plan" ? (data.plans[0]?.slots ?? []).map(t => t.title + " at " + fmt(t.start)) :
+    data.reminders.filter(t => !t.acknowledged).map(t => t.title + " at " + fmt(t.due_at));
+  if (!rows.length) return {tasks:"You have no open tasks.", reminders:"You have no pending reminders.",
+    plan:"Your daily plan is empty."}[list];
+  const more = rows.length > 5 ? " Open your " + list + " to see all " + rows.length + " entries." : "";
+  return rows.slice(0,5).join(". ").slice(0,450) + more;
+}
+
 const hours = "zero one two three four five six seven eight nine ten eleven twelve".split(" ");
 
 function parseClock(value) {

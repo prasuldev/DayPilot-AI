@@ -172,3 +172,34 @@ def test_personalization_is_opt_in_and_kept_out_of_stored_prompts_and_tool_instr
     assert "Hindi" not in json.dumps(calls[-1])
     client.post("/voice/session", json={"sdp": "v=0 test fixture"}).raise_for_status()
     assert "Use short examples" not in json.dumps(calls[-1])
+
+
+def test_short_conversations_work_without_cloud_and_do_not_swallow_real_questions(voice):
+    client, calls = voice
+    path = f"/conversations/{client.post('/conversations').json()['id']}/turns"
+    for text, phrase in [("Hai", "Hi!"), ("Hi Dave!", "help you"), ("Hey, Dave, how are you?", "thanks"),
+                         ("Can you hear me?", "message"), ("What can you do?", "tasks"),
+                         ("What’s 25% of 160?", "40."), ("Thanks Dave", "welcome")]:
+        result = client.post(path, json={"message": text}).json()
+        assert phrase in result["answer"] and not result["error"]
+    spoken = client.post("/intelligence/ask", json={"message": "Can you hear me?", "spoken": True})
+    assert "heard you" in spoken.json()["answer"]
+    assert not calls
+    for text in ["Hi Dave, explain the moon.", "How are you calculating interest?"]:
+        assert client.post(path, json={"message": text}).json()["answer"] == "Example."
+    assert len(calls) == 2
+
+
+def test_out_of_credit_only_offers_explicit_lookups_for_public_topics(voice, monkeypatch):
+    client, calls = voice
+    async def reject(_client, endpoint, **kwargs):
+        calls.append(endpoint)
+        return httpx.Response(429, request=httpx.Request("POST", endpoint),
+                              json={"error": {"code": "credit_balance_exhausted"}})
+    monkeypatch.setattr(httpx.AsyncClient, "post", reject)
+    path = f"/conversations/{client.post('/conversations').json()['id']}/turns"
+    for prompt, topic in [("What is photosynthesis?", "photosynthesis"), ("What is my password?", None),
+                          ("What is the latest exchange rate?", None), ("Write a poem", None)]:
+        turn = client.post(path, json={"message": prompt}).json()
+        assert "credits are exhausted" in turn["error"] and turn.get("suggested_topic") == topic
+    assert len(calls) == 4

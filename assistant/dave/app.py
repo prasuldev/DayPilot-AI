@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 
 from .db import Base, ChatTurn, Conversation, LoginSession, Memory, Personalization, Plan, Reminder, Task, User
 from .intelligence import IntelligenceUnavailable, ask_openai
-from .knowledge import UNAVAILABLE, calculate, local_answer, topic_for
+from .knowledge import LIVE, UNAVAILABLE, calculate, conversation_reply, local_answer, topic_for
 from .personalization import Profile, personalized_question, read_profile
 from .scheduling import allocate
 from .recovery import install_recovery
@@ -228,11 +228,12 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
     def model_config():
         return os.getenv("OPENAI_API_KEY"), os.getenv("DAVE_OPENAI_MODEL")
 
-    def quick_calculation(data, history):
-        # Keep standalone calculations working when the cloud provider is unavailable.
+    def quick_reply(data, history):
+        # Keep small, complete requests independent of the cloud provider.
         if data.search_web or data.lookup_wikipedia:
             return None
         value = calculate(data.message, history[-1][1] if history else "")
+        value = value or conversation_reply(data.message, getattr(data, "spoken", False))
         return {"answer": value, "sources": []} if value else None
 
     def conversation_summary(conversation):
@@ -240,7 +241,11 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
 
     def turn_data(turn):
         data = {**serialize(turn, "prompt", "answer", "error"), "sources": json.loads(turn.sources)}
-        if turn.error == UNAVAILABLE and not turn.prompt.casefold().startswith((
+        question = turn.prompt.casefold()
+        public_question = (turn.error or "").startswith(("OpenAI API credits", "OpenAI API billing", "OpenAI API quota")) and question.startswith((
+            "what is ", "what are ", "who is ", "who was ", "what's ", "explain ", "define ", "tell me about ", "where is "
+        ))
+        if (turn.error == UNAVAILABLE or public_question) and not LIVE.search(question) and not question.startswith((
             "write ", "plan ", "compose ", "create ", "draft ", "help ", "make ", "generate ", "translate "
         )):
             try:
@@ -428,7 +433,7 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
             raise HTTPException(422, "Invalid or oversized temporary voice history.")
         limit(db, user.id, "ai", 60)
         api_key, model = model_config()
-        if result := quick_calculation(data, data.history):
+        if result := quick_reply(data, data.history):
             return result
         if data.lookup_wikipedia or not (api_key and model):
             try:
@@ -496,8 +501,8 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
         history = [(turn.prompt, turn.answer) for turn in reversed(prior)]
         limit(db, user.id, "ai", 60)
         api_key, model = model_config()
-        calculation = quick_calculation(data, history)
-        cloud = api_key and model and not data.lookup_wikipedia and not calculation
+        quick = quick_reply(data, history)
+        cloud = api_key and model and not data.lookup_wikipedia and not quick
         memory = recent_memories(db, user, bool(cloud) and data.include_saved_memory)
         turn = ChatTurn(conversation_id=conversation.id, prompt=data.message)
         if not conversation.title:
@@ -509,8 +514,8 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
         db.commit()
 
         try:
-            if calculation:
-                result = calculation
+            if quick:
+                result = quick
             elif cloud:
                 question = personalized_question(db, user, data.message)
                 result = await ask_openai(question, memory=memory, search_web=data.search_web,

@@ -26,6 +26,35 @@ ALIASES = dict(pair.split(":") for pair in (
 ).split())
 
 
+def conversation_reply(text, spoken=False):
+    """Only match a complete short exchange. Leave follow-up questions to the model."""
+    if len(text) > 120:
+        return None
+    q = " ".join(re.sub(r"[,.!?…]+", " ", text.casefold().replace("’", "'")).split())
+    name = r"(?:dave|andria|andrea)"
+    greeting = r"(?:hi|hai|hello|hey|hi there|hello there|good morning|good afternoon|good evening)"
+    q = re.sub(rf"^{name} | {name}$", "", q)
+    if re.fullmatch(rf"{greeting}|{name}", q):
+        hello = q.capitalize() if q.startswith("good ") else "Hi"
+        return f"{hello}! I’m here. How can I help you today?"
+    q = re.sub(rf"^{greeting} (?:{name} )?", "", q)
+    if re.fullmatch(r"(?:how (?:are you|r u)(?: doing)?(?: today)?|how's it going|what's up)", q):
+        return "I’m doing well, thanks for asking. How’s your day going?"
+    if q in {"i'm fine", "i am fine", "i am good", "i'm good", "good thanks", "fine thanks", "i'm doing well"}:
+        return "Glad to hear it. What would you like to work on today?"
+    if q in {"who are you", "what is your name", "what's your name", "introduce yourself"}:
+        return "I’m Dave, your DayPilot assistant. I can help you plan your day and keep track of tasks and reminders."
+    if q in {"can you hear me", "are you listening", "are you there", "can you hear me now", "hello are you there"}:
+        return "Yes, I heard you. What would you like to ask?" if spoken else "I’m here. I can see your message."
+    if q in {"what can you do", "how can you help me", "what can you help me with", "what do you do"}:
+        return "I can check your tasks, read reminders and do calculations. Try “Show my tasks” or “What’s 25% of 160?”"
+    if q in {"ok thanks", "thanks", "thank you", "thanks a lot", "thank you very much"}:
+        return "You’re welcome!"
+    if q in {"bye", "goodbye", "good night"}:
+        return "Good night!" if q == "good night" else "Bye! Take care."
+    return None
+
+
 def unit(value):
     return ALIASES.get(value, ALIASES.get(value.removesuffix("s"), value.removesuffix("s")))
 
@@ -68,7 +97,7 @@ def calculate(text, last_answer=""):
     if len(text) > 150:
         return None
     q = re.sub(r"^(?:(?:hey )?(?:dave|andria|andrea)[, ]+)?(?:please )?(?:(?:what(?:'s| is)|calculate|convert|how much is|solve)\s+)?",
-               "", text.lower().strip()).rstrip(" ?.=")
+               "", text.lower().replace("’", "'").strip()).rstrip(" ?.=")
     q = q.replace("×", "*").replace("÷", "/").replace("−", "-").replace("°", "")
     q = re.sub(r"\b(?:" + "|".join(SMALL_NUMBERS) + r")\b", lambda m: str(SMALL_NUMBERS.index(m[0])), q)
     q = re.sub(r"(?<=\d)x(?=\d)", "*", q)
