@@ -320,6 +320,11 @@
               <div><strong id="sample-name">Dave</strong><small id="preview-info" role="status">Hear a short sample.</small></div>
               <button id="preview-voice" class="subtle">Preview voice</button>
             </div>
+            <div class="setting-row" id="live-sample-row" hidden>
+              <span>Live call voice<small>Metered OpenAI sample · No microphone or memory</small><small id="live-info" role="status"></small></span>
+              <button id="live-sample" type="button" class="subtle">Preview live</button>
+              <audio id="live-audio" hidden></audio>
+            </div>
             <label class="setting-row"><span>Delivery</span><select id="setting-delivery"><option value="soft">Soft</option><option value="natural">Natural</option><option value="bright">Bright</option></select></label>
             <label class="setting-row"><span>Browser voice</span><select id="dave-voice"><option value="male">Dave</option><option value="female">Andria</option></select></label>
             <label class="setting-row"><span>Dave’s voice</span><select id="voice-tone"></select></label>

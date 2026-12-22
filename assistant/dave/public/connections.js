@@ -1,3 +1,4 @@
+import { startVoiceSample } from './voice-sample.js';
 import { command, normalizeSpeech, reminderDialogue, speechSegments, spokenText, voiceContext } from './voice-dialogue.js';
 import { microphoneCheck } from './sound-check.js';
 import { devicePreferences } from './preferences.js';
@@ -144,6 +145,8 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     aiReady=!!s.available.ai;
     configureLookup();
     useBrowser=!s.available.voice || !s.email_verified;
+    el('live-sample-row').hidden=useBrowser;
+    if(useBrowser)stopLiveSample?.();
     el('app-google').textContent=s.google_connected?'Connected':s.available.google?'Not connected':'Unavailable on this server';
     el('security-email').textContent=s.email_verified?'Verified':'Not verified';
     el('security-phone').textContent=el('app-mobile').textContent=s.phone_verified?'Verified':s.phone_verification_pending?'Code pending':'Not verified';
@@ -152,7 +155,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     el('app-model').textContent=(aiReady?'Text AI configured':'Calculations and optional Wikipedia lookup · Cloud AI off')+' · '+(useBrowser?'Browser voice':'Realtime voice configured');
     el('voice-scope').textContent=useBrowser?
       'Browser chat and read-aloud use your selected voice. Young Dave is a lighter neural voice. An installed voice is used if playback fails.':
-      'Realtime uses an OpenAI voice with your pace and delivery. Young Dave requests a lighter, youthful tone. Preview and read-aloud use local speech.';
+      'Realtime uses an OpenAI voice with your pace and delivery. Young Dave requests a lighter, youthful tone. Preview voice and read-aloud use local speech. Preview live uses the call voice.';
     el('voice-call').title=useBrowser?'Hands-free voice chat · Say “Stop listening” to end':'Up to 500 output tokens per spoken reply';
     if(!call && useBrowser && !el('call-status').textContent) el('call-status').textContent='Browser voice · Dave listens after each reply. Your browser provider may process speech.';
     el('connection-status').textContent = `Email ${s.email_verified ? 'verified' : 'not verified'} · Mobile ${s.phone_verified ? 'verified' : 'not verified'} · Google ${s.google_connected ? 'connected' : 'not connected'}. Available: ${Object.entries(s.available).filter(([,v]) => v).map(([k]) => k).join(', ') || 'No external providers connected yet'}.`;
@@ -443,8 +446,43 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     else start();
   }
   const voiceSelect=el('dave-voice'), preview=el('preview-voice'), info=el('preview-info');
-  let previewing=false;
+  let previewing=false, stopLiveSample;
+  const liveButton=el('live-sample'), liveInfo=el('live-info');
+  const voiceOptions=()=>({
+    speaker:style==='female'?'andria':tone==='neural-young'?'young':'dave',
+    delivery:preferences.get().delivery, speed:preferences.get().speed/100,
+  });
+  liveButton.onclick=()=>{
+    if(stopLiveSample)return stopLiveSample();
+    if(useBrowser || el('live-sample-row').hidden)return;
+    if(call || el('dictate').disabled){
+      liveInfo.textContent='End voice chat or dictation before previewing.';
+      return;
+    }
+    if(!window.RTCPeerConnection){
+      liveInfo.textContent='Live voice needs a browser with WebRTC.';
+      return;
+    }
+    micCheck.stop();
+    stopPreview();
+    playback++;
+    silence();
+    window.speechSynthesis?.cancel();
+    const audio=el('live-audio');
+    audio.volume=preferences.get().volume/100;
+    liveButton.textContent='Stop preview';
+    stopLiveSample=startVoiceSample({
+      api, audio, options:voiceOptions(), name:assistantName(),
+      onStatus:message=>{liveInfo.textContent=message;},
+      onEnd:message=>{
+        stopLiveSample=null;
+        liveButton.textContent='Preview live';
+        liveInfo.textContent=message;
+      },
+    });
+  };
   function stopPreview(){
+    stopLiveSample?.();
     if(!previewing)return;
     previewing=false;
     playback++;
@@ -498,6 +536,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     }catch{info.textContent='Voice preference applies to this session.';}
   };
   preview.onclick=()=>{
+    stopLiveSample?.();
     if(previewing)return stopPreview();
     micCheck.stop();
     if(call)stopVoice();
@@ -789,6 +828,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     el('call-status').textContent='';
   }
   el('voice-call').onclick=run(async()=>{
+    stopLiveSample?.();
     micCheck.stop();
     if(call) { stopVoice(); el('call-status').textContent='Microphone stopped.'; return; }
     if(el('dictate').disabled){el('call-status').textContent='Finish dictation before starting voice chat.';return;}
@@ -955,9 +995,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
       if(signal.aborted) return;
       await peer.setLocalDescription(offer);
       if(signal.aborted) return;
-      const result=await api('/voice/session','POST',{sdp:offer.sdp,delivery:preferences.get().delivery,
-        speaker:style==='female'?'andria':tone==='neural-young'?'young':'dave',
-        speed:preferences.get().speed/100,
+      const result=await api('/voice/session','POST',{sdp:offer.sdp,...voiceOptions(),
         include_saved_memory:el('question').elements.memory.checked},signal);
       if(signal.aborted) return;
       await peer.setRemoteDescription({type:'answer',sdp:result.sdp});
@@ -1005,7 +1043,8 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     leaveVoiceSettings();
     window.speechSynthesis?.cancel();
     tone='aman';
-    el('preview-info').textContent='';
+    el('live-sample-row').hidden=true;
+    liveInfo.textContent=el('preview-info').textContent='';
     for(const id of ['security-email','security-phone','app-google','app-mobile','app-line','app-model'])el(id).textContent='';
     el('mic-result').textContent='Six-second input check. No audio is saved or sent.';
     useBrowser=false; aiReady=false; style='male'; stopVoice(); alarmed.clear(); pendingAction=null; pendingCancel=null;
@@ -1017,7 +1056,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     if(audioContext) {void audioContext.close();audioContext=null;}
     alarmLabel();
   }
-  window.addEventListener('pagehide',()=>{micCheck.stop();stopVoice();});
+  window.addEventListener('pagehide',()=>{leaveVoiceSettings();stopVoice();});
   document.addEventListener?.('visibilitychange',()=>{
     if(document.hidden)leaveVoiceSettings();
     if(document.hidden && call) {
