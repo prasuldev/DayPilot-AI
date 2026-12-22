@@ -23,6 +23,8 @@
 *{box-sizing:border-box}
 body,h1,h2,h3,p,ol,ul,dd,dl{margin:0}
 body{background:var(--page);color:var(--text)}
+#startup{display:grid;place-items:center;align-content:center;min-height:100dvh;gap:16px;padding:24px;color:var(--body);text-align:center}
+main:has(>#workspace:not([hidden]),>#auth-shell:not([hidden])) #startup{display:none}
 [hidden], #tools-dialog:not(.show-admin) #admin{display:none!important}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 button,input,select,textarea,summary{font:inherit;color:inherit}

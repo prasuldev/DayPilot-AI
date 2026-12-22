@@ -1,3 +1,18 @@
+// Only return known messages, never a raw provider error.
+export function liveLimitMessage(message) {
+  const error = message?.error || message?.response?.status_details?.error;
+  const code = error?.code;
+  if (code === 'credit_balance_exhausted') return 'OpenAI API credits are exhausted. Check the organization’s billing balance.';
+  if (code === 'billing_not_active') return 'OpenAI API billing is inactive.';
+  if (['rate_limit_exceeded','slow_down'].includes(code)) return 'OpenAI rate limit reached. Wait before trying again.';
+  if (['api_key_spend_limit_exceeded','project_spend_limit_exceeded','organization_spend_limit_exceeded'].includes(code))
+    return 'OpenAI API spending limit reached. Check the key, project and organization limits.';
+  if (code === 'organization_usage_limit_exceeded') return 'OpenAI organization usage limit reached.';
+  if (code === 'insufficient_quota' || error?.type === 'insufficient_quota')
+    return 'OpenAI quota reached. Check API credits and spending limits.';
+  return '';
+}
+
 // One short greeting through the call endpoint. This peer can only receive audio.
 // No local track, conversation history, microphone request or tool handler.
 export function startVoiceSample({api, audio, options, name, onStatus, onEnd}) {
@@ -33,10 +48,7 @@ export function startVoiceSample({api, audio, options, name, onStatus, onEnd}) {
       case 'error':
       case 'response.done': {
         if (message.type === 'response.done' && message.response?.status === 'completed') break;
-        const code = message.error?.code || message.response?.status_details?.error?.code;
-        if (code === 'insufficient_quota') finish('OpenAI quota reached. Check API billing and credits.');
-        else if (code === 'rate_limit_exceeded') finish('OpenAI rate limit reached. Try again shortly.');
-        else finish('OpenAI could not generate the preview. Check Realtime access.');
+        finish(liveLimitMessage(message) || 'OpenAI could not generate the preview. Check Realtime access.');
         break;
       }
       case 'output_audio_buffer.started':

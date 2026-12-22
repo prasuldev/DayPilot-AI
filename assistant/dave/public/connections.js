@@ -1,4 +1,4 @@
-import { startVoiceSample } from './voice-sample.js';
+import { liveLimitMessage, startVoiceSample } from './voice-sample.js';
 import { command, normalizeSpeech, reminderDialogue, speechSegments, spokenText, voiceContext } from './voice-dialogue.js';
 import { microphoneCheck } from './sound-check.js';
 import { devicePreferences } from './preferences.js';
@@ -75,6 +75,24 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     if (action) await action();
   });
   let useBrowser=false, aiReady=false, style='male';
+  const route=el('voice-route');
+  function updateRoute(){
+    const browser=useBrowser || route.value==='browser';
+    el('voice-route-note').textContent=browser?
+      'Use your selected speaker. Your browser may process speech. General AI questions still use OpenAI when configured.':
+      'Metered live conversation. If it’s unavailable, choose Browser voice for tasks, reminders and calculations.';
+    el('voice-call').title=browser?'Browser voice · Say “Stop listening” to end':'Up to 500 output tokens per spoken reply';
+    el('app-model').textContent=(aiReady?'Text AI configured':'Calculations and optional Wikipedia lookup · Cloud AI off')+' · '+(browser?'Browser voice':'Realtime voice configured');
+  }
+  route.onchange=()=>{
+    if(call)stopVoice();
+    stopPreview();
+    updateRoute();
+    el('call-status').textContent=route.value==='browser'?
+      'Browser voice selected. Your browser provider may process speech.':'OpenAI Realtime selected.';
+    try{localStorage.setItem(voiceKey()+'.route',route.value);}
+    catch{el('settings-status').textContent='Call mode applies to this session.';}
+  };
   const composer=el('question');
   function configureLookup(){
     const search=composer.elements?.search;
@@ -145,6 +163,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     aiReady=!!s.available.ai;
     configureLookup();
     useBrowser=!s.available.voice || !s.email_verified;
+    el('voice-route-row').hidden=useBrowser;
     el('live-sample-row').hidden=useBrowser;
     if(useBrowser)stopLiveSample?.();
     el('app-google').textContent=s.google_connected?'Connected':s.available.google?'Not connected':'Unavailable on this server';
@@ -152,11 +171,10 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     el('security-phone').textContent=el('app-mobile').textContent=s.phone_verified?'Verified':s.phone_verification_pending?'Code pending':'Not verified';
     el('app-line').textContent=s.reception.ready?
       'Calls '+(s.reception.calls?'on':'off')+' · WhatsApp '+(s.reception.whatsapp?'on':'off'):'No active line';
-    el('app-model').textContent=(aiReady?'Text AI configured':'Calculations and optional Wikipedia lookup · Cloud AI off')+' · '+(useBrowser?'Browser voice':'Realtime voice configured');
+    updateRoute();
     el('voice-scope').textContent=useBrowser?
       'Browser chat and read-aloud use your selected voice. Young Dave is a lighter neural voice. An installed voice is used if playback fails.':
       'Realtime uses an OpenAI voice with your pace and delivery. Young Dave requests a lighter, youthful tone. Preview voice and read-aloud use local speech. Preview live uses the call voice.';
-    el('voice-call').title=useBrowser?'Hands-free voice chat · Say “Stop listening” to end':'Up to 500 output tokens per spoken reply';
     if(!call && useBrowser && !el('call-status').textContent) el('call-status').textContent='Browser voice · Dave listens after each reply. Your browser provider may process speech.';
     el('connection-status').textContent = `Email ${s.email_verified ? 'verified' : 'not verified'} · Mobile ${s.phone_verified ? 'verified' : 'not verified'} · Google ${s.google_connected ? 'connected' : 'not connected'}. Available: ${Object.entries(s.available).filter(([,v]) => v).map(([k]) => k).join(', ') || 'No external providers connected yet'}.`;
     el('google-tools').hidden = !s.google_connected;
@@ -506,6 +524,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
   }
   function loadVoice(reset=false){
     leaveVoiceSettings();
+    route.value='realtime';
     style='male';
     tone='aman';
     let saved=true;
@@ -513,13 +532,16 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
       if(reset){
         localStorage.removeItem(voiceKey());
         localStorage.removeItem(voiceKey()+'.tone');
+        localStorage.removeItem(voiceKey()+'.route');
       }else{
+        if(localStorage.getItem(voiceKey()+'.route')==='browser')route.value='browser';
         if(localStorage.getItem(voiceKey())==='female')style='female';
         const stored=localStorage.getItem(voiceKey()+'.tone')||'aman';
         if(speakers.has(stored)||['auto','aman','eddy','reed'].includes(stored)||stored.startsWith('local:'))tone=stored;
       }
     }catch{saved=false;}
     setVoice();
+    updateRoute();
     return saved;
   }
   toneSelect=el('voice-tone');
@@ -847,7 +869,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     el('voice-call').textContent='Cancel call';
     el('call-status').textContent='Connecting voice…';
     try {
-      if(useBrowser) return browserVoice(signal);
+      if(useBrowser || route.value==='browser') return browserVoice(signal);
       const status=await api('/integrations/status','GET',undefined,signal);
       if(signal.aborted) return;
       aiReady=!!status.available.ai;
@@ -910,6 +932,14 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
         if(!message || typeof message.type!=='string')return;
         const id=message.response_id || message.response?.id;
         if(id && abandoned.has(id))return;
+        if(message.type==='error' || (message.type==='response.done' && message.response?.status==='failed')){
+          const limit=liveLimitMessage(message);
+          if(limit){
+            stopVoice();
+            el('call-status').textContent=limit+' For basic commands, choose Browser voice in Settings → Voice.';
+            return;
+          }
+        }
         switch(message.type){
           case 'input_audio_buffer.speech_started':
             if(playing || responding)interrupted();
@@ -1003,7 +1033,12 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
       el('voice-call').textContent='End voice call';
       el('voice-call').setAttribute('aria-pressed','true');
       timeout=setTimeout(stopVoice,10*60*1000);
-    } catch(error) {if(signal.aborted) return; stopVoice();el('call-status').textContent=error.message;el('voice-call').textContent='Retry microphone';throw error;}
+    } catch(error) {
+      if(signal.aborted)return;
+      stopVoice();
+      el('call-status').textContent=error.message+(error.status===502?' For basic commands, choose Browser voice in Settings → Voice.':'');
+      el('voice-call').textContent=error.name==='NotAllowedError'?'Retry microphone':'Retry call';
+    }
   });
   function alarmLabel(){
     const armed=audioContext?.state==='running';
@@ -1043,7 +1078,8 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     leaveVoiceSettings();
     window.speechSynthesis?.cancel();
     tone='aman';
-    el('live-sample-row').hidden=true;
+    route.value='realtime';
+    el('voice-route-row').hidden=el('live-sample-row').hidden=true;
     liveInfo.textContent=el('preview-info').textContent='';
     for(const id of ['security-email','security-phone','app-google','app-mobile','app-line','app-model'])el(id).textContent='';
     el('mic-result').textContent='Six-second input check. No audio is saved or sent.';

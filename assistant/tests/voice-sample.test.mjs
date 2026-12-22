@@ -50,6 +50,35 @@ async function fixture(t, request, verified=true) {
   return {run,el,button,calls,sent,peers,events,tools,receive};
 }
 
+test('browser voice can be selected without opening an OpenAI call and is scoped to one account',async t=>{
+  const f=await fixture(t);
+  const saved=new Map();
+  localStorage.getItem=k=>saved.get(k);
+  localStorage.setItem=(k,v)=>saved.set(k,v);
+  localStorage.removeItem=k=>saved.delete(k);
+  const route=f.el('voice-route');
+  let listening=0;
+  window.SpeechRecognition=class{start(){listening++;}abort(){}};
+  f.el('account').textContent='one';
+  route.value='browser';
+  route.onchange();
+  assert.match(f.el('app-model').textContent,/Browser voice/);
+  await f.el('voice-call').onclick();
+  assert.equal(listening,1);
+  assert.equal(f.peers.length,0);
+  assert.equal(f.calls.length,0);
+  await f.el('voice-call').onclick();
+  f.el('account').textContent='two';
+  f.tools.loadVoice();
+  assert.equal(route.value,'realtime');
+  f.el('account').textContent='one';
+  f.tools.loadVoice();
+  assert.equal(route.value,'browser');
+  f.tools.loadVoice(true);
+  assert.equal(route.value,'realtime');
+  assert.equal(saved.size,0);
+});
+
 test('live playback receives audio with Young Dave settings and no history, tools or microphone', async t=>{
   const f=await fixture(t);
   await f.run();
@@ -94,6 +123,15 @@ test('leaving voice settings aborts a pending preview and ignores a late answer'
   assert.equal(f.peers[0].closed,true);
   assert.equal(f.button.textContent,'Preview live');
 });
+test('an exhausted balance arriving during playback closes the sample',async t=>{
+  const f=await fixture(t);
+  await f.run();
+  f.receive({type:'error',error:{code:'credit_balance_exhausted',message:'private'}});
+  assert.match(f.el('live-info').textContent,/credits are exhausted/);
+  assert.equal(f.el('live-info').textContent.includes('private'),false);
+  assert.equal(f.peers[0].closed,true);
+});
+
 test('a provider quota error is shown without copying provider details',async t=>{
   const f=await fixture(t);
   await f.run();

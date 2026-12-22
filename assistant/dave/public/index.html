@@ -13,6 +13,10 @@
 <body>
 <main>
   <p id="notice" role="status" class="notice"></p>
+  <div id="startup" role="status">
+    <p id="startup-message">Opening Dave…</p>
+    <button type="button" id="reload-workspace" hidden>Try again</button>
+  </div>
   <div id="auth-shell" class="auth-shell" hidden>
     <div class="auth-art">
       <strong class="brand"><img src="./assets/mark.svg" alt=""><span>dave<span class="dot-ai">.ai</span></span></strong>
@@ -320,6 +324,13 @@
               <div><strong id="sample-name">Dave</strong><small id="preview-info" role="status">Hear a short sample.</small></div>
               <button id="preview-voice" class="subtle">Preview voice</button>
             </div>
+            <label class="setting-row" id="voice-route-row" hidden>
+              <span>Call mode<small id="voice-route-note">Choose how Dave listens and speaks.</small></span>
+              <select id="voice-route" aria-label="Call mode" aria-describedby="voice-route-note">
+                <option value="realtime">OpenAI Realtime</option>
+                <option value="browser">Browser voice</option>
+              </select>
+            </label>
             <div class="setting-row" id="live-sample-row" hidden>
               <span>Live call voice<small>Metered OpenAI sample · No microphone or memory</small><small id="live-info" role="status"></small></span>
               <button id="live-sample" type="button" class="subtle">Preview live</button>

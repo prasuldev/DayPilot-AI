@@ -3,6 +3,7 @@ import { setupConnections } from "./connections.js";
 import { buildAgenda } from "./overview.js";
 import { setupSettings } from "./settings.js";
 import { devicePreferences } from "./preferences.js";
+import { readStartup } from "./startup.js";
 
 const byId = (id) => document.getElementById(id);
 const notice = byId("notice");
@@ -144,7 +145,7 @@ async function load(initialConfig) {
   const version = workspaceVersion;
   let data;
   try {
-    data = await api("/workspace");
+    data = initialConfig instanceof Promise ? await initialRead("/workspace") : await api("/workspace");
     if (version !== workspaceVersion) return;
   } catch (error) {
     if (version !== workspaceVersion) return;
@@ -412,15 +413,35 @@ window.setInterval(() => {
   if (!document.hidden && !byId("workspace").hidden && !byId("agenda-list").contains(document.activeElement)) displayToday();
 }, 60000);
 
-void run(async () => {
-  const config = api("/preview/config").then(settings => {
+const startup = byId("startup");
+const initialRead = path => readStartup(path, api, () => {
+  byId("startup-message").textContent = "Dave is waking up. Reconnecting…";
+});
+byId("reload-workspace").onclick = () => location.reload();
+async function start() {
+  const config = initialRead("/preview/config").then(settings => {
     inviteRequired = settings.invite_required;
     byId("auth-preview").hidden = !settings.temporary_storage;
     byId("temporary-preview").hidden = !settings.temporary_storage;
   });
   if (resetToken) { showRecovery(); await config; }
-  else await Promise.all([config, load(config)]);
-})();
+  else {
+    const results = await Promise.allSettled([config, load(config)]);
+    const failure = results.find(item => item.status === "rejected");
+    if (failure) throw failure.reason;
+  }
+}
+start().then(() => {
+  startup.hidden = true;
+}).catch(error => {
+  if (!byId("workspace").hidden || !byId("auth-shell").hidden) {
+    startup.hidden = true;
+    notice.textContent = error.message + " Refresh to try again.";
+    return;
+  }
+  byId("startup-message").textContent = "Dave couldn’t open your workspace. Check your connection and try again.";
+  byId("reload-workspace").hidden = false;
+});
 async function checkSessionAndReminders() {
   const version = workspaceVersion;
   try {

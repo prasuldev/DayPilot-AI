@@ -23,6 +23,10 @@ For the real OpenAI Responses adapter, supply `OPENAI_API_KEY` and `DAVE_OPENAI_
 
 ## Conversational voice
 
+Under **Settings → Voice → Call mode**, select **Browser voice** for basic commands when Realtime is unavailable. This choice is per account and browser. Speech recognition may use your browser’s provider. It can read lists, prepare a reminder for review and handle simple calculations without an OpenAI call. General AI questions still use the configured text provider. Choose **OpenAI Realtime** to resume live conversations. **Preview live** always uses the metered provider.
+
+When OpenAI reports an exhausted balance, check the API organization that pays for the key before retrying. A rate limit, a spending limit and an exhausted credit balance have distinct messages. DayPilot never automatically retries a paid request. During startup only, it retries temporary connection or gateway failures for the configuration and workspace reads.
+
 **Talk to Dave** uses realtime voice when configured and the account is verified. Otherwise it uses browser speech recognition and an installed voice. Recognition can use a browser provider. Browser speech commands currently use English. The **Interrupt** control stops a pending answer or playback and lets you ask another question. With realtime voice you can also speak over a reply. **Type instead** ends the call and focuses the composer. Leaving the tab stops voice.
 
 Browser voice questions use the configured Responses model or an already available on-device language model. The last six completed general exchanges, capped at 8,000 characters in total, can accompany the next question in that call. Local task lists and reminder drafts stay out of this context. Search and memory sharing require the existing controls. Changing either selection resets the context used by the next AI request. Realtime uses the memory selection when the call starts and has no web search tool. Voice exchanges do not create saved chat turns. Ending voice discards temporary context.
