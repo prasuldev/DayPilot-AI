@@ -335,6 +335,20 @@ test('realtime interruption, approval, replay and disconnect respect call bounda
   },fn=>fn,()=>{});
   await el('voice-call').onclick();
   peer.state('connected');
+  const audio=el('voice-audio'), resume=el('voice-resume');
+  audio.play=async()=>{throw Error('Playback blocked');};
+  const stream={};
+  peer.ontrack({streams:[stream]});
+  await settled();
+  assert.equal(audio.srcObject,stream);
+  assert.equal(resume.hidden,false);
+  audio.play=async()=>{};
+  await resume.onclick();
+  assert.equal(resume.hidden,true);
+  emit({type:'input_audio_buffer.speech_started'});
+  assert.equal(el('voice-state').textContent,'Hearing you');
+  emit({type:'input_audio_buffer.speech_stopped'});
+  assert.equal(el('voice-state').textContent,'Thinking');
   emit({type:'response.created',response:{id:'a'}});
   emit({type:'output_audio_buffer.started',response_id:'a'});
   emit({type:'response.output_audio_transcript.delta',response_id:'a',delta:'Hello'});
@@ -361,6 +375,8 @@ test('realtime interruption, approval, replay and disconnect respect call bounda
   assert.equal(writes.length,1);
   t.mock.timers.tick(10000);
   assert.ok(track.stopped);
+  assert.equal(resume.onclick,null);
+  assert.equal(audio.srcObject,null);
 });
 
 test('browser voice answers calculations without cloud AI and follows up',async t=>{

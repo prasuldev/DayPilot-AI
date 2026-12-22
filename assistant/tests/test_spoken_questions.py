@@ -190,7 +190,7 @@ def test_short_conversations_work_without_cloud_and_do_not_swallow_real_question
     assert len(calls) == 2
 
 
-def test_out_of_credit_only_offers_explicit_lookups_for_public_topics(voice, monkeypatch):
+def test_exhausted_credits_do_not_route_openai_questions_elsewhere(voice, monkeypatch):
     client, calls = voice
     async def reject(_client, endpoint, **kwargs):
         calls.append(endpoint)
@@ -198,8 +198,7 @@ def test_out_of_credit_only_offers_explicit_lookups_for_public_topics(voice, mon
                               json={"error": {"code": "credit_balance_exhausted"}})
     monkeypatch.setattr(httpx.AsyncClient, "post", reject)
     path = f"/conversations/{client.post('/conversations').json()['id']}/turns"
-    for prompt, topic in [("What is photosynthesis?", "photosynthesis"), ("What is my password?", None),
-                          ("What is the latest exchange rate?", None), ("Write a poem", None)]:
+    for prompt in ["What is photosynthesis?", "What is my password?", "What is the latest exchange rate?", "Write a poem"]:
         turn = client.post(path, json={"message": prompt}).json()
-        assert "credits are exhausted" in turn["error"] and turn.get("suggested_topic") == topic
+        assert "credits are exhausted" in turn["error"] and "suggested_topic" not in turn
     assert len(calls) == 4

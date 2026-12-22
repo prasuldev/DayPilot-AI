@@ -242,10 +242,7 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
     def turn_data(turn):
         data = {**serialize(turn, "prompt", "answer", "error"), "sources": json.loads(turn.sources)}
         question = turn.prompt.casefold()
-        public_question = (turn.error or "").startswith(("OpenAI API credits", "OpenAI API billing", "OpenAI API quota")) and question.startswith((
-            "what is ", "what are ", "who is ", "who was ", "what's ", "explain ", "define ", "tell me about ", "where is "
-        ))
-        if (turn.error == UNAVAILABLE or public_question) and not LIVE.search(question) and not question.startswith((
+        if turn.error == UNAVAILABLE and not LIVE.search(question) and not question.startswith((
             "write ", "plan ", "compose ", "create ", "draft ", "help ", "make ", "generate ", "translate "
         )):
             try:

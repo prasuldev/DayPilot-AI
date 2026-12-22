@@ -95,7 +95,7 @@ export function setupChat(api, run, preferences) {
     }
   }
 
-  function message(role, body, sources = [], isError = false, topic = null) {
+  function message(role, body, sources = [], isError = false, topic = null, retryText = null) {
     const li = document.createElement("li");
     li.className = `message message-${role}${isError ? " message-error" : ""}`;
     const name = document.createElement("strong");
@@ -103,9 +103,26 @@ export function setupChat(api, run, preferences) {
     name.textContent = role === "user" ? "You" : "Dave";
     const content = document.createElement("p");
     content.className = "message-body";
-    content.textContent = topic ? (body.startsWith("OpenAI") ? body + " " : "") +
-      "I can check Wikipedia. Only the topic below will be sent." : body;
+    content.textContent = topic ? "I can check Wikipedia. Only the topic below will be sent." : body;
     li.append(name, content);
+    if (retryText && !topic) {
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "subtle lookup-topic";
+      retry.textContent = "Edit and retry";
+      retry.disabled = Boolean(pending);
+      retry.onclick = () => {
+        if (pending || !li.isConnected) return;
+        if (prompt.value.trim() && prompt.value !== retryText) {
+          status.textContent = "Finish or clear your current draft before restoring this question.";
+        } else {
+          prompt.value = retryText;
+          status.textContent = "Review your question, Search web and Memory settings, then press Send.";
+        }
+        prompt.focus();
+      };
+      li.append(retry);
+    }
     if (topic) {
       const lookup = document.createElement("button");
       lookup.type = "button";
@@ -170,7 +187,8 @@ export function setupChat(api, run, preferences) {
     byId("older-messages").hidden = !before;
     messages.replaceChildren(...turns.flatMap((turn) => [
       message("user", turn.prompt),
-      message("assistant", turn.answer ?? turn.error ?? "A reply has not been saved.", turn.sources, !turn.answer, turn.suggested_topic),
+      message("assistant", turn.answer ?? turn.error ?? "A reply has not been saved.", turn.sources, !turn.answer,
+        turn.suggested_topic, turn.error ? turn.prompt : null),
     ]));
     const latest = turns.at(-1);
     if (waiting && !(latest?.prompt === pending.text && !latest.answer && !latest.error)) {

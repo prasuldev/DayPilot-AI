@@ -83,6 +83,11 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     updateVoiceButton();
     el('voice-call').focus?.();
   };
+  function offerVoiceChoice(message, available=true){
+    const offer=available && !!(window.SpeechRecognition||window.webkitSpeechRecognition);
+    switchBrowser.hidden=!offer;
+    el('call-status').textContent=message+(offer?' Your browser can process speech for basic requests.':'');
+  }
   function updateRoute(){
     switchBrowser.hidden=true;
     const browser=useBrowser || route.value==='browser';
@@ -853,6 +858,8 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     clearTimeout(timeout);
     stream?.getTracks().forEach(track => track.stop()); stream=null;
     if(peer) { peer.onconnectionstatechange=null; peer.close(); peer=null; }
+    el('voice-resume').hidden=true;
+    el('voice-resume').onclick=null;
     el('voice-audio').srcObject=null;
     el('voice-call').setAttribute('aria-pressed','false');
     updateVoiceButton();
@@ -892,14 +899,26 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
       stream=input;
       mute.hidden=false;
       peer=new RTCPeerConnection();
+      const audio=el('voice-audio'), resume=el('voice-resume');
+      async function playCall(){
+        if(signal.aborted)return;
+        try{
+          await audio.play();
+          if(!signal.aborted)resume.hidden=true;
+        }catch{
+          if(!signal.aborted)resume.hidden=false;
+        }
+      }
+      resume.onclick=playCall;
       peer.ontrack=event=>{
         if(signal.aborted) return;
-        el('voice-audio').volume=preferences.get().volume/100;
-        el('voice-audio').srcObject=event.streams[0];
+        audio.volume=preferences.get().volume/100;
+        audio.srcObject=event.streams?.[0] || new MediaStream([event.track]);
+        void playCall();
       };
       stream.getTracks().forEach(track=>peer.addTrack(track,stream));
       const channel=peer.createDataChannel('oai-events');
-      let responding=false, playing=false, thinking=false, reviewing=false, reconnecting=false;
+      let responding=false, playing=false, thinking=false, reviewing=false, reconnecting=false, hearing=false;
       const seenCalls=new Set(), abandoned=new Set();
       let responseId;
       function renderCall(){
@@ -907,6 +926,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
         const muted=mute.getAttribute('aria-pressed')==='true';
         if(reconnecting)return phase('Reconnecting');
         if(reviewing)return phase('Awaiting approval');
+        if(hearing && !muted)return phase('Hearing you');
         if(playing)return phase('Speaking',true);
         if(thinking || responding)return phase('Thinking',responding);
         phase(muted?'Muted':'Listening');
@@ -946,18 +966,21 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
           const limit=liveLimitMessage(message);
           if(limit){
             stopVoice();
-            el('call-status').textContent=limit+' For basic commands, choose Browser voice in Settings → Voice.';
+            offerVoiceChoice(limit);
+            el('voice-call').textContent='Retry call';
             return;
           }
         }
         switch(message.type){
           case 'input_audio_buffer.speech_started':
             if(playing || responding)interrupted();
+            hearing=true;
             thinking=false;
             break;
-          case 'input_audio_buffer.speech_stopped':thinking=true;break;
+          case 'input_audio_buffer.speech_stopped':hearing=false;thinking=true;break;
           case 'response.created':
             responseId=id;
+            hearing=false;
             responding=true;
             caption.textContent='';
             break;
@@ -1046,9 +1069,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     } catch(error) {
       if(signal.aborted)return;
       stopVoice();
-      const offerBrowser=[502,503,504].includes(error.status) && !!(window.SpeechRecognition||window.webkitSpeechRecognition);
-      switchBrowser.hidden=!offerBrowser;
-      el('call-status').textContent=error.message+(offerBrowser?' Your browser can process speech for basic requests.':'');
+      offerVoiceChoice(error.message,[502,503,504].includes(error.status));
       el('voice-call').textContent=error.name==='NotAllowedError'?'Retry microphone':'Retry call';
     }
   });
