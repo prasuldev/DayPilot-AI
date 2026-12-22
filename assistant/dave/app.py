@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 
 from .db import Base, ChatTurn, Conversation, LoginSession, Memory, Personalization, Plan, Reminder, Task, User
 from .intelligence import IntelligenceUnavailable, ask_openai
-from .knowledge import UNAVAILABLE, local_answer, topic_for
+from .knowledge import UNAVAILABLE, calculate, local_answer, topic_for
 from .personalization import Profile, personalized_question, read_profile
 from .scheduling import allocate
 from .recovery import install_recovery
@@ -228,6 +228,13 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
     def model_config():
         return os.getenv("OPENAI_API_KEY"), os.getenv("DAVE_OPENAI_MODEL")
 
+    def quick_calculation(data, history):
+        # Keep standalone calculations working when the cloud provider is unavailable.
+        if data.search_web or data.lookup_wikipedia:
+            return None
+        value = calculate(data.message, history[-1][1] if history else "")
+        return {"answer": value, "sources": []} if value else None
+
     def conversation_summary(conversation):
         return {"id": conversation.id, "title": conversation.title or "New chat", "updated_at": conversation.updated_at}
 
@@ -421,6 +428,8 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
             raise HTTPException(422, "Invalid or oversized temporary voice history.")
         limit(db, user.id, "ai", 60)
         api_key, model = model_config()
+        if result := quick_calculation(data, data.history):
+            return result
         if data.lookup_wikipedia or not (api_key and model):
             try:
                 return await local_answer(data, data.history)
@@ -487,7 +496,8 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
         history = [(turn.prompt, turn.answer) for turn in reversed(prior)]
         limit(db, user.id, "ai", 60)
         api_key, model = model_config()
-        cloud = api_key and model and not data.lookup_wikipedia
+        calculation = quick_calculation(data, history)
+        cloud = api_key and model and not data.lookup_wikipedia and not calculation
         memory = recent_memories(db, user, bool(cloud) and data.include_saved_memory)
         turn = ChatTurn(conversation_id=conversation.id, prompt=data.message)
         if not conversation.title:
@@ -499,7 +509,9 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
         db.commit()
 
         try:
-            if cloud:
+            if calculation:
+                result = calculation
+            elif cloud:
                 question = personalized_question(db, user, data.message)
                 result = await ask_openai(question, memory=memory, search_web=data.search_web,
                                           api_key=api_key, model=model, history=history)

@@ -25,6 +25,32 @@ class IntelligenceUnavailable(Exception):
     pass
 
 
+def usage_limit_message(response):
+    """Map only known provider codes. Never expose a provider body or request data."""
+    try:
+        error = response.json().get("error", {})
+    except (ValueError, AttributeError):
+        error = {}
+    if not isinstance(error, dict):
+        error = {}
+    code = error.get("code")
+    messages = {
+        "billing_not_active": "OpenAI API billing is inactive. Check the organization’s billing settings.",
+        "credit_balance_exhausted": "OpenAI API credits are exhausted. Check the organization’s billing balance.",
+        "api_key_spend_limit_exceeded": "This OpenAI API key reached its spending limit. Check the key’s limit.",
+        "project_spend_limit_exceeded": "The OpenAI project reached its spending limit. Check the project’s limit or wait for its reset.",
+        "organization_spend_limit_exceeded": "The OpenAI organization reached its spending limit. Check its limit or wait for its reset.",
+        "organization_usage_limit_exceeded": "The OpenAI organization reached its usage limit. Check the organization’s API limits.",
+    }
+    if isinstance(code, str) and code in messages:
+        return messages[code]
+    if code in ("slow_down", "rate_limit_exceeded") or error.get("type") == "rate_limit_error":
+        return "OpenAI rate limit reached. Wait before asking again or shorten the request."
+    if code == "insufficient_quota" or error.get("type") == "insufficient_quota":
+        return "OpenAI API quota is unavailable. Check the organization’s credit balance and spending limits."
+    return "OpenAI returned a usage limit. Check API billing and rate limits."
+
+
 def response_text(payload):
     if payload.get("status") != "completed":
         raise IntelligenceUnavailable("Dave's AI provider did not complete the request.")
@@ -81,11 +107,12 @@ async def ask_openai(message, *, memory, search_web, api_key, model, history=(),
         response.raise_for_status()
         return response_text(response.json())
     except httpx.HTTPStatusError as error:
+        if error.response.status_code == 429:
+            raise IntelligenceUnavailable(usage_limit_message(error.response)) from error
         reason = {
             401: "The OpenAI key on the server was rejected. Check the Render configuration.",
             403: "This OpenAI project does not have access to the selected model.",
             404: "The selected chat model is unavailable. Check the model configured in Render.",
-            429: "OpenAI usage is limited. Check the project quota or try again later.",
         }.get(error.response.status_code, "The AI service could not complete this request. Please try again.")
         raise IntelligenceUnavailable(reason) from error
     except (httpx.HTTPError, ValueError, AttributeError, KeyError, TypeError) as error:

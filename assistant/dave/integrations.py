@@ -24,7 +24,7 @@ from typing import Literal
 from . import providers
 from .db import User, Reminder, Memory, LoginSession
 from .integration_models import Preferences, Challenge, GoogleConnection, Delivery, Campaign
-from .intelligence import ASSISTANT_GUIDANCE, SPEECH_GUIDANCE
+from .intelligence import ASSISTANT_GUIDANCE, SPEECH_GUIDANCE, usage_limit_message
 
 HASHER = PasswordHasher()
 VOICE_TOOLS = [
@@ -445,11 +445,12 @@ def install(app, database, current_user, origin, mount_path=""):
                     files={'sdp': (None, data.sdp, 'application/sdp'), 'session': (None, json.dumps(session), 'application/json')})
             result.raise_for_status()
         except httpx.HTTPStatusError as error:
+            if error.response.status_code == 429:
+                raise HTTPException(502, usage_limit_message(error.response)) from error
             reason = {
                 401: 'The server’s OpenAI key was rejected.',
                 403: 'The OpenAI project has no access to this voice model.',
                 404: 'The selected Realtime model is unavailable.',
-                429: 'OpenAI voice usage is limited. Check quota or try again later.',
             }.get(error.response.status_code, 'OpenAI could not start the call. Check Realtime settings.')
             raise HTTPException(502, reason) from error
         except httpx.HTTPError as error:

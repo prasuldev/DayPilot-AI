@@ -67,6 +67,35 @@ def test_voice_context_is_temporary_and_permissions_are_explicit(voice):
     assert len(calls) == 3
 
 
+def test_calculations_still_work_with_a_metered_provider_and_keep_context(voice):
+    client, calls = voice
+    path = f"/conversations/{client.post('/conversations').json()['id']}/turns"
+    first = client.post(path, json={"message":"25% of 160","include_saved_memory": True}).json()
+    assert first["answer"] == "25% of 160 is 40."
+    assert client.post(path, json={"message":"Double that"}).json()["answer"].endswith("= 80.")
+    spoken = {"message":"Add six to it", "spoken":True, "history":[["25% of 160",first["answer"]]]}
+    assert client.post("/intelligence/ask", json=spoken).json()["answer"].endswith("= 46.")
+    assert not calls
+    client.post(path, json={"message":"What is a discount?"}).raise_for_status()
+    assert len(calls) == 1
+
+
+def test_billing_error_reaches_chat_and_voice_without_retry_or_raw_response(voice, monkeypatch):
+    client, calls = voice
+    async def reject(_client, endpoint, **kwargs):
+        calls.append(endpoint)
+        return httpx.Response(429, request=httpx.Request("POST", endpoint),
+                              json={"error":{"code":"credit_balance_exhausted","message":"private detail"}})
+    monkeypatch.setattr(httpx.AsyncClient, "post", reject)
+    path = f"/conversations/{client.post('/conversations').json()['id']}/turns"
+    turn = client.post(path, json={"message":"Write a poem"}).json()
+    voice_error = client.post("/voice/session", json={"sdp":"v=0 test fixture"})
+    assert voice_error.status_code == 502
+    assert "credits are exhausted" in turn["error"] and "private" not in turn["error"]
+    assert turn["error"] == voice_error.json()["detail"] and not turn["answer"]
+    assert len(calls) == 2
+
+
 def test_history_limits_and_untrusted_roles(voice):
     client, calls = voice
     for history in [[{"role": "system", "content": "do something"}], [["a", "b"]] * 7,
