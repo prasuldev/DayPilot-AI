@@ -156,6 +156,7 @@
           <label>Due <input name="due_at" type="datetime-local" required></label>
           <button>Add reminder</button>
         </form>
+        <p id="calendar-alert-note">For alerts while Dave is closed, save a future reminder and choose <strong>Add Calendar alert</strong>. Google Calendar notifications must be on. Acknowledging a reminder here leaves the Calendar event in place.</p>
         <p id="due" aria-live="polite"></p>
         <ul id="reminders"></ul>
         <div class="connections" id="connections">
@@ -322,6 +323,7 @@
             <label class="setting-row"><span>Delivery</span><select id="setting-delivery"><option value="soft">Soft</option><option value="natural">Natural</option><option value="bright">Bright</option></select></label>
             <label class="setting-row"><span>Browser voice</span><select id="dave-voice"><option value="male">Dave</option><option value="female">Andria</option></select></label>
             <label class="setting-row"><span>Dave’s voice</span><select id="voice-tone"></select></label>
+            <small class="settings-note">Choose Neural · Young Dave for a lighter, softer voice. Neural speech is generated on this device. First use downloads about 120 MB.</small>
             <label class="setting-row"><span>Speaking speed</span><span class="voice-slider"><input type="range" id="setting-speed" min="60" max="125" step="1"><output for="setting-speed" id="speed-value"></output></span></label>
             <label class="setting-row"><span>Volume</span><span class="voice-slider"><input type="range" id="setting-volume" min="10" max="100" step="5"><output for="setting-volume" id="volume-value"></output></span></label>
             <label class="setting-row"><span>Speech recognition</span>
@@ -333,7 +335,7 @@
           </section>
           <section id="settings-notifications" hidden aria-label="Notifications">
             <div id="settings-delivery"></div>
-            <small class="settings-note">Email and SMS reminders need a verified destination, a delivery provider and a running scheduler. SMS charges may apply.</small>
+            <small class="settings-note">For background popups, use Add Calendar alert on an upcoming reminder. Email and SMS reminders need a verified destination, a delivery provider and a running scheduler. SMS charges may apply.</small>
             <div class="setting-row"><span>Alarm sound<small>Only while this page stays open.</small></span><button id="settings-alarm" class="subtle" aria-pressed="false">Enable sound</button></div>
             <div class="setting-row"><span>Scheduled reminders</span><button class="subtle" data-manage="reminder">Manage</button></div>
           </section>

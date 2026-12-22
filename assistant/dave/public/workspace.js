@@ -67,6 +67,29 @@ function items(id, records, describe, action) {
     } else title.textContent = describe(record);
     if (id === "tasks") item.dataset.status = record.status;
     item.append(title);
+    if (id === "reminders" && !record.calendar_alert && Date.parse(record.due_at) > Date.now()) {
+      const alert = document.createElement("button");
+      alert.type = "button";
+      alert.className = "subtle";
+      alert.textContent = "Add Calendar alert";
+      alert.onclick = () => {
+        const version = workspaceVersion;
+        connections.review("Add a Google Calendar alert?",
+          record.title + "\n" + localTime(record.due_at) +
+          "\n\nGoogle will receive the reminder title and time. It will add a private five-minute event, marked free, with a popup at the start. No guests or invitation emails. Manage or remove the event separately in Google Calendar.",
+          async () => {
+            if (version !== workspaceVersion || alert.disabled) return;
+            alert.disabled = true;
+            try {
+              await api("/reminders/" + record.id + "/calendar-alert", "POST");
+              if (version !== workspaceVersion) return;
+              await load();
+              notice.textContent = "Calendar alert added. Allow notifications in Google Calendar to see the popup.";
+            } finally { alert.disabled = false; }
+          }, null, "Add Calendar alert");
+      };
+      item.append(alert);
+    }
     if (action) {
       const button = document.createElement("button");
       button.textContent = action.label(record);
@@ -163,7 +186,7 @@ async function load(initialConfig) {
     label: () => "Forget",
     execute: (memory) => api(`/memories/${memory.id}`, "DELETE"),
   });
-  items("reminders", data.reminders.filter((record) => !record.acknowledged), (record) => localTime(record.due_at), {
+  items("reminders", data.reminders.filter((record) => !record.acknowledged), (record) => localTime(record.due_at) + (record.calendar_alert ? " · Added to Google Calendar" : ""), {
     label: () => "Acknowledge",
     execute: (record) => api(`/reminders/${record.id}/acknowledge`, "POST"),
   });

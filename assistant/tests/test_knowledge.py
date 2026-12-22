@@ -92,6 +92,14 @@ def test_spoken_lookup_is_short_and_temporary(workspace):
     assert len(calls) == 2
 
 
+def test_disconnected_ai_does_not_redirect_writing_requests_to_wikipedia(workspace):
+    client, calls = workspace
+    path = f"/conversations/{client.post('/conversations').json()['id']}/turns"
+    response = client.post(path, json={"message":"Write a two-line poem about sunrise."}).json()
+    assert response["error"] and "suggested_topic" not in response
+    assert not calls
+
+
 def test_calculation_context_and_lookup_guards(workspace):
     client, calls = workspace
     path = f"/conversations/{client.post('/conversations').json()['id']}/turns"

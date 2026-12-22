@@ -80,5 +80,13 @@ async def ask_openai(message, *, memory, search_web, api_key, model, history=(),
             )
         response.raise_for_status()
         return response_text(response.json())
+    except httpx.HTTPStatusError as error:
+        reason = {
+            401: "The OpenAI key on the server was rejected. Check the Render configuration.",
+            403: "This OpenAI project does not have access to the selected model.",
+            404: "The selected chat model is unavailable. Check the model configured in Render.",
+            429: "OpenAI usage is limited. Check the project quota or try again later.",
+        }.get(error.response.status_code, "The AI service could not complete this request. Please try again.")
+        raise IntelligenceUnavailable(reason) from error
     except (httpx.HTTPError, ValueError, AttributeError, KeyError, TypeError) as error:
         raise IntelligenceUnavailable("Dave's AI provider could not answer this request.") from error

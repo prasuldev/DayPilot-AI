@@ -5,7 +5,7 @@ import json
 import os
 import secrets
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from urllib.parse import urlencode
 
@@ -74,6 +74,8 @@ class VoiceInput(BaseModel):
     sdp: str = Field(min_length=10, max_length=64000)
     include_saved_memory: bool = False
     delivery: Literal['soft', 'natural', 'bright'] = 'soft'
+    speaker: Literal['dave', 'young', 'andria'] = 'dave'
+    speed: float = Field(default=1.0, ge=0.6, le=1.25, strict=True)
 
 
 def preferences(db, user):
@@ -342,6 +344,68 @@ def install(app, database, current_user, origin, mount_path=""):
             'summary': data.title, 'start': {'dateTime': data.start.isoformat()}, 'end': {'dateTime': data.end.isoformat()}})
         return {'id': result['id'], 'created': True}
 
+    @app.post('/reminders/{reminder_id}/calendar-alert')
+    async def calendar_alert(reminder_id: int, user=Depends(current_user), db: Session = Depends(database)):
+        """One explicitly requested calendar copy. Ordinary reminder creation never calls Google."""
+        verified(db, user)
+        reminder = db.scalar(select(Reminder).where(Reminder.id == reminder_id, Reminder.user_id == user.id))
+        if not reminder:
+            raise HTTPException(404, 'Reminder not found.')
+        if not db.get(GoogleConnection, user.id):
+            raise HTTPException(409, 'Connect Google before adding a Calendar alert.')
+        start = datetime.fromisoformat(reminder.due_at).astimezone(timezone.utc)
+        if reminder.acknowledged or start <= datetime.now(timezone.utc):
+            raise HTTPException(409, 'Only upcoming reminders can have a Calendar alert.')
+        delivery_key = f'calendar:{user.id}:{reminder.id}'
+        existing = db.get(Delivery, delivery_key)
+        if existing and existing.status == 'scheduled':
+            return {'scheduled': True}
+        limit(db, user.id, 'calendar-create', 30)
+        # Stable across retries after a timeout or a lost provider response.
+        event_id = hashlib.sha256(f'{origin}|{delivery_key}|{start.isoformat()}'.encode()).hexdigest()
+        path = 'calendar/v3/calendars/primary/events'
+        body = {
+            'id': event_id, 'summary': reminder.title, 'visibility': 'private',
+            'transparency': 'transparent', 'guestsCanInviteOthers': False,
+            'start': {'dateTime': start.isoformat()},
+            'end': {'dateTime': (start + timedelta(minutes=5)).isoformat()},
+            'reminders': {'useDefault': False, 'overrides': [{'method': 'popup', 'minutes': 0}]},
+        }
+        def valid(event):
+            if not isinstance(event, dict) or event.get('id') != event_id:
+                return False
+            try:
+                return (event.get('status') != 'cancelled' and event['visibility'] == 'private'
+                        and event['transparency'] == 'transparent' and not event.get('attendees')
+                        and datetime.fromisoformat(event['start']['dateTime'].replace('Z', '+00:00')) == start
+                        and event['reminders'] == body['reminders'])
+            except (KeyError, AttributeError, ValueError, TypeError):
+                return False
+
+        try:
+            event = await google(db, user, 'POST', path, json=body, params={'sendUpdates': 'none'})
+        except HTTPException as first:
+            if first.status_code != 502:
+                raise
+            # Google may have accepted the event despite a timeout or conflict.
+            try:
+                event = await google(db, user, 'GET', path + '/' + event_id)
+            except HTTPException:
+                raise HTTPException(502, 'Calendar alert unconfirmed. Check Google Calendar before retrying.') from first
+        if not valid(event):
+            raise HTTPException(502, 'Check Google Calendar. The private popup could not be confirmed.')
+        # A terminal, separate key keeps this out of the email/SMS dispatch queue.
+        db.add(Delivery(key=delivery_key, user_id=user.id, channel='calendar', subject='',
+                        body='', status='scheduled', provider_id=event_id, created_at=int(time.time())))
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            other = db.get(Delivery, delivery_key)
+            if not other or other.status != 'scheduled' or other.provider_id != event_id:
+                raise HTTPException(409, 'Check Calendar before retrying.')
+        return {'scheduled': True}
+
     @app.post('/voice/session')
     async def voice(data: VoiceInput, user=Depends(current_user), db: Session = Depends(database)):
         verified(db, user)
@@ -352,7 +416,14 @@ def install(app, database, current_user, origin, mount_path=""):
             'natural': 'Use a natural, conversational pace and tone. ',
             'bright': 'Use a slightly livelier pace and a bright, friendly tone. ',
         }[data.delivery]
-        instructions = (ASSISTANT_GUIDANCE + SPEECH_GUIDANCE + delivery +
+        character = {
+            'young': 'Speak as Young Dave, with a gentle, boyish sound. Use a light upper register, '
+                     'soft consonants, a small smile and easy pauses. Avoid a deep announcer voice, '
+                     'shouting, squeaking or exaggeration. You are an AI voice. ',
+            'dave': 'Use a calm, friendly male voice. ',
+            'andria': 'Use a warm, friendly female voice. Your voice name is Andria. ',
+        }[data.speaker]
+        instructions = (ASSISTANT_GUIDANCE + SPEECH_GUIDANCE + character + delivery +
                         'Only the listed tools are available. No web search or inbox access. '
                         'For actions, clarify the title and ambiguous times including AM or PM. '
                         'If interrupted, listen and use the newest correction before proposing anything. '
@@ -365,13 +436,22 @@ def install(app, database, current_user, origin, mount_path=""):
         session = {'type': 'realtime', 'max_output_tokens': reception.VOICE_LIMIT, 'model': model, 'instructions': instructions, 'tools': VOICE_TOOLS,
                    'audio': {'input': {'turn_detection': {'type': 'semantic_vad', 'eagerness': 'auto',
                                                           'create_response': True, 'interrupt_response': True}},
-                             'output': {'voice': 'marin'}}}
+                             'output': {'voice': {'dave':'cedar', 'young':'verse', 'andria':'marin'}[data.speaker],
+                                        'speed': data.speed}}}
         try:
             async with httpx.AsyncClient(timeout=45) as client:
                 result = await client.post('https://api.openai.com/v1/realtime/calls',
                     headers={'Authorization': f'Bearer {key}', 'OpenAI-Safety-Identifier': hashlib.sha256(f'dave:{user.id}'.encode()).hexdigest()},
                     files={'sdp': (None, data.sdp, 'application/sdp'), 'session': (None, json.dumps(session), 'application/json')})
             result.raise_for_status()
+        except httpx.HTTPStatusError as error:
+            reason = {
+                401: 'The server’s OpenAI key was rejected.',
+                403: 'The OpenAI project has no access to this voice model.',
+                404: 'The selected Realtime model is unavailable.',
+                429: 'OpenAI voice usage is limited. Check quota or try again later.',
+            }.get(error.response.status_code, 'OpenAI could not start the call. Check Realtime settings.')
+            raise HTTPException(502, reason) from error
         except httpx.HTTPError as error:
             raise HTTPException(502, 'Voice connection failed. Check the provider configuration or try again.') from error
         return {'sdp': result.text}

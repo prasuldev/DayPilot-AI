@@ -31,7 +31,7 @@ Try “What is a business plan?” and “Give me an example.” In browser mode
 
 Open **Profile and settings → Voice**. Choose **Check microphone** and speak normally when the input meter appears. The six-second check measures the microphone locally. It never records, uploads or plays your input. Leaving Voice, closing Settings or hiding the tab stops the check. A positive reading verifies an input signal only. Speech recognition also needs a working browser speech service or an installed local language pack.
 
-Choose an installed English voice under **Dave’s voice**, then select **Preview voice**. Soft starts at 0.94× with natural pitch and full app volume. Natural starts at 1.00× and Bright at 1.06×. Changing delivery resets the speed slider to its preset. Adjust speed and volume independently. Browser chat and read-aloud use those choices. Selecting the optional neural voice downloads about 120 MB on first use. Realtime calls keep their provider voice and receive the selected delivery instruction when a call starts. Actual audio depends on the speaker, operating system and browser.
+Choose an installed English voice under **Dave’s voice**, then select **Preview voice**. Soft starts at 0.94× with natural pitch and full app volume. Natural starts at 1.00× and Bright at 1.06×. Changing delivery resets the speed slider to its preset. Adjust speed and volume independently. Browser chat and read-aloud use those choices. Selecting the optional neural voice downloads about 120 MB on first use. For a softer, youthful sound, choose **Neural · Young Dave** and Soft delivery. Try 90% speed and 80% volume. Read-aloud uses Fenrir with a pitch lift, compensated pace and softened treble. Realtime uses Verse for Young Dave, Cedar for other Dave choices and Marin for Andria. It receives the chosen delivery and speed at call start. Live calls can sound different from the on-device preview. Actual audio depends on the speaker, operating system and browser.
 
 ## Settings
 
@@ -60,7 +60,8 @@ The assistant now includes real provider adapters and UI controls for:
 - Google OAuth authorization-code flow with PKCE, browser-bound state, encrypted server-side refresh tokens, revocation, inbox metadata, sending mail after review, and reading/creating Calendar events.
 - Resend email verification and delivery; Twilio Verify mobile verification and Twilio SMS delivery. No OTP is returned to the browser. Verification and provider requests are rate limited in the database.
 - Admin campaign drafts, recipient counts, review-before-queueing, explicit email/SMS marketing opt-in, unsubscribe, delivery status, and duplicate-send prevention. Sending remains disabled unless explicitly configured.
-- Browser alarm sounds, plus persistent notification jobs delivered by a scheduler or worker. Browser alarms need an open page; reliable closed-browser reminders require an always-running scheduler and persistent PostgreSQL.
+- Browser alarms need an open page. Email and SMS alerts need a running scheduler or worker and persistent PostgreSQL.
+- For optional background alerts, open Reminders and select **Add Calendar alert** on an upcoming reminder. Review the title and due time, then confirm. This adds a separate private, five-minute event marked free on the connected primary Google Calendar, with a popup at its start. Enable notifications in Calendar on the target device. Acknowledging in Dave leaves the Calendar copy alone. Manage that copy in Calendar. No invitations are sent. If a response is lost, retrying the same reminder uses the same event ID.
 
 Existing password authentication, private chats, task planning, saved memory, themes and web search are preserved. New tables are additive. No credentials are embedded in source.
 

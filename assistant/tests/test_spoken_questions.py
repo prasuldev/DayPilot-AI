@@ -108,6 +108,19 @@ def test_delivery_is_validated_without_changing_action_permissions(voice):
     assert len(calls) == 3
 
 
+def test_realtime_voice_selection_and_pace(voice):
+    client, calls = voice
+    body = {"sdp": "v=0 test fixture", "delivery": "soft", "speed": 0.90}
+    for label, name in (("young", "verse"), ("andria", "marin"), ("dave", "cedar")):
+        client.post("/voice/session", json={**body, "speaker": label}).raise_for_status()
+        assert calls[-1]["audio"]["output"] == {"voice": name, "speed": 0.9}
+        assert ("boyish" in calls[-1]["instructions"]) == (label == "young")
+        assert "soft, warm" in calls[-1]["instructions"]
+    for bad in ({"speed": -1}, {"speed": 2}, {"speaker": "unlisted"}):
+        assert client.post("/voice/session", json={**body, **bad}).status_code == 422
+    assert len(calls) == 3
+
+
 def test_personalization_is_opt_in_and_kept_out_of_stored_prompts_and_tool_instructions(voice):
     client, calls = voice
     data = {"display_name": "Sample Person", "instructions": "Use short examples", "language": "Hindi",

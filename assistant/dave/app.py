@@ -33,6 +33,7 @@ from .personalization import Profile, personalized_question, read_profile
 from .scheduling import allocate
 from .recovery import install_recovery
 from .integrations import install, limit
+from .integration_models import Delivery
 
 COOKIE = "dave-session"
 SESSION_SECONDS = 60 * 60 * 24 * 7
@@ -232,7 +233,9 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
 
     def turn_data(turn):
         data = {**serialize(turn, "prompt", "answer", "error"), "sources": json.loads(turn.sources)}
-        if turn.error == UNAVAILABLE:
+        if turn.error == UNAVAILABLE and not turn.prompt.casefold().startswith((
+            "write ", "plan ", "compose ", "create ", "draft ", "help ", "make ", "generate ", "translate "
+        )):
             try:
                 data["suggested_topic"] = topic_for(turn.prompt)
             except IntelligenceUnavailable:
@@ -331,6 +334,11 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
         def latest(model):
             return db.scalars(select(model).where(model.user_id == user.id).order_by(model.id.desc()).limit(100))
 
+        reminders = list(latest(Reminder))
+        calendar_keys = set(db.scalars(select(Delivery.key).where(
+            Delivery.user_id == user.id, Delivery.channel == 'calendar', Delivery.status == 'scheduled',
+            Delivery.key.in_([f'calendar:{user.id}:{r.id}' for r in reminders])
+        ))) if reminders else set()
         return {
             "email": user.email,
             "profile": read_profile(db, user),
@@ -340,7 +348,8 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
                 Reminder.user_id == user.id, Reminder.acknowledged.is_(False))),
             "tasks": [serialize(t, "title", "minutes", "priority", "deadline", "status") for t in latest(Task)],
             "memories": [serialize(m, "text") for m in latest(Memory)],
-            "reminders": [serialize(r, "title", "due_at", "acknowledged") for r in latest(Reminder)],
+            "reminders": [{**serialize(r, "title", "due_at", "acknowledged"),
+                           "calendar_alert": f"calendar:{user.id}:{r.id}" in calendar_keys} for r in reminders],
             "plans": [{"id": p.id, "created_at": p.created_at, **json.loads(p.content)} for p in latest(Plan)],
         }
 

@@ -52,7 +52,7 @@ async function fixture(t) {
       currentTime=0;
       async resume(){}
       createBuffer(){return {copyToChannel(){},duration:1};}
-      createBufferSource(){return {connect:n=>n, start(){played.push(this);},stop(){}};}
+      createBufferSource(){return {playbackRate:{value:1},connect:n=>n, start(){played.push(this);},stop(){}};}
       createGain(){return {gain:{setValueAtTime(){},linearRampToValueAtTime(){}},connect:n=>n};}
       createDynamicsCompressor(){
         const node={threshold:{},knee:{},ratio:{},attack:{},release:{},connect:n=>n};
@@ -105,6 +105,26 @@ test('neural preview shows progress, softens high frequencies and finishes only 
   assert.equal(f.el('preview-info').textContent,'Playing Neural · George…');
   f.played[0].onended();
   assert.equal(f.el('preview-info').textContent,'Preview finished · Neural · George');
+});
+
+test('Young Dave lifts pitch independently of pace with softer treble for preview and chat',async t=>{
+  const f=await fixture(t);
+  const tone=f.el('voice-tone');
+  tone.value='neural-young';
+  tone.onchange({target:tone});
+  await f.preview();
+  f.samples();
+  assert.equal(f.requests[0].voice,'am_fenrir');
+  assert.ok(Math.abs(f.requests[0].speed*f.played[0].playbackRate.value-.94)<1e-8);
+  assert.equal(f.played[0].playbackRate.value,1.21);
+  assert.equal(f.filters[0].gain.value,-9);
+  f.played[0].onended();
+  assert.match(f.el('preview-info').textContent,/Young Dave/);
+  f.events['dave-voice']({cancelable:true,preventDefault(){},detail:{text:'A short answer.'}});
+  await Promise.resolve();
+  f.samples();
+  assert.equal(f.played[1].playbackRate.value,1.21);
+  f.played[1].onended();
 });
 
 test('a failed preview never plays a different voice and can be retried',async t=>{

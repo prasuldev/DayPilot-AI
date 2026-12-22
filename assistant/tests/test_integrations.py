@@ -163,6 +163,73 @@ def test_voice_requires_verified_account_and_provider(env,monkeypatch):
     assert client.post('/voice/session',headers=HEADERS,json=body).status_code==503
 
 
+def test_calendar_popup_is_explicit_private_and_idempotent(env, monkeypatch):
+    client, engine = env
+    calls = []
+    async def mock_google(db, user, method, path, **options):
+        calls.append((method, path, options))
+        return options['json']
+    monkeypatch.setattr('dave.integrations.google', mock_google)
+    def add(when):
+        row = client.post('/reminders', headers=HEADERS, json={'title':'Test', 'due_at':when}).json()
+        return '/reminders/' + str(row['id']) + '/calendar-alert'
+    route = add('2099-01-12T10:00:00+04:00')
+    assert not calls
+    assert client.post(route, headers=HEADERS).status_code == 403
+    mark_verified(engine)
+    assert client.post(route, headers=HEADERS).status_code == 409
+    with Session(engine) as db:
+        db.add(GoogleConnection(user_id=db.scalar(select(User.id)), encrypted_token='fixture', scopes='calendar'))
+        db.commit()
+    assert client.post(add('2020-01-01T12:00:00Z'), headers=HEADERS).status_code == 409
+    closed = add('2099-01-12T10:00:01Z')
+    client.post(closed.replace('calendar-alert','acknowledge'),headers=HEADERS).raise_for_status()
+    assert client.post(closed,headers=HEADERS).status_code == 409
+    assert not calls
+    for _ in range(2):
+        assert client.post(route,headers=HEADERS).json() == {'scheduled': True}
+    assert len(calls) == 1
+    method, path, options = calls[0]
+    assert method == 'POST' and path == 'calendar/v3/calendars/primary/events'
+    event = options['json']
+    assert options['params'] == {'sendUpdates':'none'} and 'attendees' not in event
+    assert event['visibility'] == 'private' and event['transparency'] == 'transparent'
+    assert event['start']['dateTime'] == '2099-01-12T06:00:00+00:00'
+    assert event['end']['dateTime'] == '2099-01-12T06:05:00+00:00'
+    assert event['reminders'] == {'useDefault':False, 'overrides':[{'method':'popup','minutes':0}]}
+    assert sum(r['calendar_alert'] for r in client.get('/workspace').json()['reminders']) == 1
+    client.post('/auth/logout',headers=HEADERS)
+    client.post('/auth/register',headers=HEADERS,json={'email':'two@example.org','password':'another strong password'})
+    with Session(engine) as db:
+        other = db.scalar(select(User).where(User.email=='two@example.org'))
+        preferences(db,other).email_verified=True
+        db.commit()
+    assert client.post(route,headers=HEADERS).status_code == 404
+    assert len(calls) == 1
+
+
+def test_calendar_popup_confirms_uncertain_provider_result_before_success(env, monkeypatch):
+    client, engine = env
+    mark_verified(engine)
+    with Session(engine) as db:
+        db.add(GoogleConnection(user_id=db.scalar(select(User.id)), encrypted_token='fixture', scopes='calendar'))
+        db.commit()
+    saved=[]
+    async def uncertain(db, user, method, path, **options):
+        if method == 'POST':
+            saved.append(options['json'])
+            raise HTTPException(502)
+        assert path.endswith('/'+saved[0]['id'])
+        return saved[0] if len(saved)>1 else {'id':saved[0]['id']}
+    monkeypatch.setattr('dave.integrations.google', uncertain)
+    row=client.post('/reminders',headers=HEADERS,json={'title':'Test','due_at':'2099-01-12T10:00:00Z'}).json()
+    path=f"/reminders/{row['id']}/calendar-alert"
+    assert client.post(path,headers=HEADERS).status_code == 502
+    assert client.get('/workspace').json()['reminders'][0]['calendar_alert'] is False
+    assert client.post(path,headers=HEADERS).json() == {'scheduled':True}
+    assert saved[0] == saved[1]
+
+
 def test_invalid_calendar_range_rejected_before_provider(env):
     client,engine=env
     mark_verified(engine)

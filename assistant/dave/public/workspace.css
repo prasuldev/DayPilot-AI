@@ -219,6 +219,9 @@ kbd{margin-left:auto;font-weight:500;font-family:inherit;font-size:.72rem;backgr
 #tasks:empty::before{content:"Your task list is clear."}
 #slots:empty::before{content:"Add a task, then choose a time window for your plan."}
 #memories:empty::before{content:"No saved memories yet."}
+#calendar-alert-note{font-size:.87rem;line-height:1.55;color:var(--muted);margin:14px 4px}
+#reminders>li{flex-wrap:wrap;gap:10px}
+#reminders>li>span{flex:1 1 195px;min-width:0}
 #reminders:empty::before{content:"No upcoming reminders."}
 #unscheduled,#due:not(:empty){color:var(--primary);margin-top:14px}
 .connections{margin:26px 0 8px}

@@ -95,6 +95,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
   const voiceKey=()=> 'dave.voice.'+el('account').textContent;
   let tone='aman',toneSelect;
   const speakers=new Map([
+    ['neural-young',{name:'Young Dave',id:'am_fenrir',pitch:1.21}],
     ['neural',{name:'George',id:'bm_george'}],
     ['neural-heart',{name:'Heart',id:'af_heart'}],
     ['neural-michael',{name:'Michael',id:'am_michael'}],
@@ -117,7 +118,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
   }
   function matchingVoices(){
     const order=style==='male'
-      ? [tone,'aman','eddy','reed','daniel','aaron','rishi','ryan','oliver','arthur','alex','andrew','brian','guy',
+      ? [tone,'aman','daniel','aaron','rishi','eddy','reed','ryan','oliver','arthur','alex','andrew','brian','guy',
         ...(preferences.get().delivery==='soft'?['mark']:[]),'male','david','tom','james','lee','evan','nathan']
       : ['samantha','ava','emma','aria','jenny','zoe','female','sonia','kate','karen','moira','zira','victoria','susan','fiona'];
     const voices=installedVoices();
@@ -150,8 +151,8 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
       'Calls '+(s.reception.calls?'on':'off')+' · WhatsApp '+(s.reception.whatsapp?'on':'off'):'No active line';
     el('app-model').textContent=(aiReady?'Text AI configured':'Calculations and optional Wikipedia lookup · Cloud AI off')+' · '+(useBrowser?'Browser voice':'Realtime voice configured');
     el('voice-scope').textContent=useBrowser?
-      'Browser chat and read-aloud use your voice settings. If a voice is unavailable, Dave tries another installed English voice.':
-      'Realtime calls use the selected delivery on your next call. Voice choice and speed apply to preview, browser speech and read-aloud.';
+      'Browser chat and read-aloud use your selected voice. Young Dave is a lighter neural voice. An installed voice is used if playback fails.':
+      'Realtime uses an OpenAI voice with your pace and delivery. Young Dave requests a lighter, youthful tone. Preview and read-aloud use local speech.';
     el('voice-call').title=useBrowser?'Hands-free voice chat · Say “Stop listening” to end':'Up to 500 output tokens per spoken reply';
     if(!call && useBrowser && !el('call-status').textContent) el('call-status').textContent='Browser voice · Dave listens after each reply. Your browser provider may process speech.';
     el('connection-status').textContent = `Email ${s.email_verified ? 'verified' : 'not verified'} · Mobile ${s.phone_verified ? 'verified' : 'not verified'} · Google ${s.google_connected ? 'connected' : 'not connected'}. Available: ${Object.entries(s.available).filter(([,v]) => v).map(([k]) => k).join(', ') || 'No external providers connected yet'}.`;
@@ -307,7 +308,10 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
   async function neural(text,id,speaker,done,failed){
     const chunks=speechSegments(text,185);
     const {speed,volume,delivery}=preferences.get();
-    const soft=delivery==='soft';
+    // Restore the original cadence after lifting the pitch, including the formants.
+    // Kokoro renders at a slower pace first. The filter runs after resampling.
+    const pitch=speaker.pitch || 1;
+    const soft=delivery==='soft' || pitch>1;
     function fail(reason){
       if(id!==playback)return;
       clearTimeout(watch);
@@ -325,7 +329,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
         if(!chunks.length){done('Neural · '+speaker.name);return;}
         watch=setTimeout(()=>fail('Voice download timed out.'),150000);
         rendering=true;
-        engine.postMessage({id,text:chunks[0],voice:speaker.id,speed:speed/100,soft,preview:previewing});
+        engine.postMessage({id,text:chunks[0],voice:speaker.id,speed:speed/(100*pitch),soft,preview:previewing});
       }
       engine.onmessage=({data})=>{
         if(data.id!==id||id!==playback)return;
@@ -343,24 +347,26 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
           buffer.copyToChannel(data.samples,0);
           source=context.createBufferSource();
           source.buffer=buffer;
+          if(pitch!==1)source.playbackRate.value=pitch;
+          const duration=buffer.duration/pitch;
           const gain=context.createGain();
           const level=0.76*volume/100;
-          const now=context.currentTime, fade=Math.min(0.014,buffer.duration/3);
+          const now=context.currentTime, fade=Math.min(0.022,duration/3);
           gain.gain.setValueAtTime(0,now);
           gain.gain.linearRampToValueAtTime(level,now+fade);
-          gain.gain.setValueAtTime(level,now+buffer.duration-fade);
-          gain.gain.linearRampToValueAtTime(0,now+buffer.duration);
+          gain.gain.setValueAtTime(level,now+duration-fade);
+          gain.gain.linearRampToValueAtTime(0,now+duration);
           if(soft){
             // Tame sibilants and sharp peaks without shifting the voice's pitch.
             const warmth=context.createBiquadFilter();
             warmth.type='highshelf';
             warmth.frequency.value=2950;
-            warmth.gain.value=-7;
+            warmth.gain.value=pitch>1?-9:-7;
             const presence=context.createBiquadFilter();
             presence.type='peaking';
             presence.frequency.value=2150;
             presence.Q.value=0.9;
-            presence.gain.value=-3;
+            presence.gain.value=pitch>1?-4:-3;
             const peaks=context.createDynamicsCompressor();
             peaks.threshold.value=-15;
             peaks.knee.value=12;
@@ -413,8 +419,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
         if(voice){
           reply.voice=voice;
           reply.voiceURI=voice.voiceURI;
-          // Preserve natural pitch. Softness comes from cadence, not muffling speech.
-          reply.pitch=1;
+          reply.pitch=selectedSpeaker()?.pitch || 1;
           reply.rate=preferences.get().speed/100;
           reply.volume=preferences.get().volume/100;
         }
@@ -951,6 +956,8 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
       await peer.setLocalDescription(offer);
       if(signal.aborted) return;
       const result=await api('/voice/session','POST',{sdp:offer.sdp,delivery:preferences.get().delivery,
+        speaker:style==='female'?'andria':tone==='neural-young'?'young':'dave',
+        speed:preferences.get().speed/100,
         include_saved_memory:el('question').elements.memory.checked},signal);
       if(signal.aborted) return;
       await peer.setRemoteDescription({type:'answer',sdp:result.sdp});
@@ -1028,7 +1035,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
       el('notice').textContent='You have been unsubscribed.';
     });
   }
-  return {load,stop,alarm,loadVoice,leaveVoiceSettings,armed:()=>audioContext?.state==="running",
+  return {load,stop,alarm,loadVoice,leaveVoiceSettings,review,armed:()=>audioContext?.state==="running",
     refreshDelivery(){stopPreview();setVoice();},
     resetNotifications(){if(notificationValues)applyNotificationForm(notificationValues);}
   };
