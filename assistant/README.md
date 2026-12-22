@@ -17,6 +17,8 @@ DAVE_DATABASE_URL=sqlite:///workspace.db DAVE_ORIGIN=http://127.0.0.1:8000 \
 
 Open http://127.0.0.1:8000 and register a development account. Use the same origin in the browser and in `DAVE_ORIGIN`. Chat history is private to each account and can be searched by title, renamed, and deleted. The Workspace button opens the planning, memory, and reminder tools. Reminders appear in the workspace while the page is open. Supported browsers offer dictation and reading answers aloud using their speech services.
 
+On the existing DayPilot Render hostname, the mounted server uses `gpt-5.4-mini` for chat and `gpt-realtime-2.1-mini` for Realtime when the operator adds `OPENAI_API_KEY`. Both services are metered. Set the corresponding model variable to override it, or explicitly set it to an empty string to disable that service. Other deployments require explicit model names.
+
 For the real OpenAI Responses adapter, supply `OPENAI_API_KEY` and `DAVE_OPENAI_MODEL` as server environment values. Choose a model that supports Responses web search. Questions can include recent exchanges and explicitly enabled saved memory. Without credentials the endpoint returns a service-unavailable error. Automated tests use provider fixtures.
 
 ## Conversational voice
