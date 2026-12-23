@@ -77,6 +77,10 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
   });
   let useBrowser=false, aiReady=false, style='male';
   let textConfigured=false, liveConfigured=false;
+  let providers=[];
+  const providerId=()=>preferences.get().provider || 'openai';
+  const selectedAI=()=>providers.find(item=>item.id===providerId());
+  const webSearch=()=>aiReady && providerId()==='openai';
   function applyMode(changed=true){
     if(changed){
       if(call)stopVoice();
@@ -85,8 +89,10 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     }
     const basic=preferences.get().toolsOnly===true;
     el('prompt').placeholder=basic?'Try a calculation or add a task…':'Ask Dave anything…';
-    aiReady=textConfigured && !basic;
-    useBrowser=basic || !liveConfigured;
+    const active=selectedAI();
+    aiReady=(active?.configured ?? (providerId()==='openai' && textConfigured)) && !basic;
+    useBrowser=basic || !liveConfigured || providerId()!=='openai';
+    el('ai-picker').textContent=basic?'Basic tools':aiReady?(active?.label || 'OpenAI GPT'):'Choose AI';
     el('voice-route-row').hidden=el('live-sample-row').hidden=useBrowser;
     if(useBrowser){
       stopLiveSample?.();
@@ -95,7 +101,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     configureLookup();
     updateRoute();
     if(basic){
-      el('app-model').textContent='Basic tools · Browser voice · OpenAI off';
+      el('app-model').textContent='Basic tools · Browser voice · AI providers off';
       el('voice-scope').textContent='Basic tools are on. Browser speech may be processed by your browser provider. Change this in Settings → Apps.';
     }
   }
@@ -139,10 +145,10 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
       'Browser chat and read-aloud use your selected voice. Young Dave is a lighter neural voice. An installed voice is used if playback fails.':
       'Realtime uses an OpenAI voice with your pace and delivery. Young Dave requests a lighter, youthful tone. Preview voice and read-aloud use local speech. Preview live uses the call voice.';
     el('voice-route-note').textContent=browser?
-      'Use your selected speaker. Your browser may process speech. General AI questions still use OpenAI when configured.':
+      'Your browser may process speech. '+(aiReady?'Questions go to '+(selectedAI()?.label || 'OpenAI GPT')+'.':'Use basic tools or choose a configured AI in Apps.'):
       'Metered live conversation. If it’s unavailable, choose Browser voice for tasks, reminders and calculations.';
     el('voice-call').title=browser?'Browser voice · Say “Stop listening” to end':'Up to 500 output tokens per spoken reply';
-    el('app-model').textContent=(aiReady?'Text AI configured':'Calculations and optional Wikipedia lookup · Cloud AI off')+' · '+(browser?'Browser voice':'Realtime voice configured');
+    el('app-model').textContent=(aiReady?(selectedAI()?.label || 'OpenAI GPT')+' configured':'Calculations and optional Wikipedia lookup · Cloud AI off')+' · '+(browser?'Browser voice':'OpenAI Realtime');
   }
   route.onchange=()=>{
     if(call)stopVoice();
@@ -158,12 +164,12 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     const search=composer.elements?.search;
     if(!search || !composer.dataset)return;
     const label=el('lookup-label');
-    const mode=aiReady?'web':'wikipedia';
+    const mode=webSearch()?'web':'wikipedia';
     if(composer.dataset.lookup!==mode)search.checked=false;
     composer.dataset.lookup=mode;
-    label.textContent=aiReady?'Search web':'Wikipedia';
-    label.parentElement.title=aiReady?'Search web':'Look up the next topic on Wikipedia';
-    search.onchange=()=>{el('lookup-note').hidden=aiReady || !search.checked;};
+    label.textContent=webSearch()?'Search web':'Wikipedia';
+    label.parentElement.title=webSearch()?'Search web':'Look up the next topic on Wikipedia';
+    search.onchange=()=>{el('lookup-note').hidden=webSearch() || !search.checked;};
     search.onchange();
   }
   let statusVersion=0;
@@ -221,6 +227,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     const s = await api('/integrations/status');
     if(version!==statusVersion)return;
     textConfigured=!!s.available.ai;
+    providers=s.ai_providers || [];
     liveConfigured=!!s.available.voice && !!s.email_verified;
     applyMode(false);
     el('app-google').textContent=s.google_connected?'Connected':s.available.google?'Not connected':'Unavailable on this server';
@@ -832,7 +839,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
       try{
         const query=normalizeSpeech(words);
         const fields=el('question').elements;
-        const wiki=!aiReady && !!fields?.search?.checked;
+        const wiki=!webSearch() && !!fields?.search?.checked;
         if(wiki){
           fields.search.checked=false;
           el('lookup-note').hidden=true;
@@ -867,7 +874,8 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
           }
           if(aiReady || search){
             const result=await api('/intelligence/ask','POST',{message:words,spoken:true,history,
-              search_web:aiReady && search,lookup_wikipedia:wiki,include_saved_memory:aiReady && memory},request);
+              provider:providerId(),search_web:webSearch() && search,lookup_wikipedia:wiki,
+              include_saved_memory:!wiki && aiReady && memory},request);
             if(request.aborted)return;
             context.remember(words,result.answer);
             return say(result.answer,result.sources);
@@ -890,7 +898,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
           }
           if(request.aborted)return;
           try{
-            const result=await api('/intelligence/ask','POST',{message:words,spoken:true,history},request);
+            const result=await api('/intelligence/ask','POST',{message:words,spoken:true,history,provider:providerId()},request);
             if(request.aborted)return;
             context.remember(words,result.answer);
             return say(result.answer,result.sources);
@@ -920,7 +928,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
         if(request.aborted)return;
         if(error.status===502 || error.status===503){
           if(preferences.get().toolsOnly)return say(error.message);
-          const reason=/credits are exhausted|API billing|quota is unavailable/i.test(error.message)
+          const reason=providerId()==='openai' && /credits are exhausted|API billing|quota is unavailable/i.test(error.message)
             ? 'OpenAI credits are unavailable.' : 'I couldn’t get an AI reply.';
           return say(reason+' I can still read your tasks, check reminders or do a calculation.');
         }
@@ -1217,6 +1225,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     for(const id of ['security-email','security-phone','app-google','app-mobile','app-line','app-model'])el(id).textContent='';
     el('mic-result').textContent='Six-second input check. No audio is saved or sent.';
     textConfigured=liveConfigured=false;
+    providers=[];
     useBrowser=false; aiReady=false; style='male'; stopVoice(); alarmed.clear(); pendingAction=null; pendingCancel=null;
     el('action-content').textContent='';
     configureLookup();
@@ -1245,7 +1254,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
       el('notice').textContent='You have been unsubscribed.';
     });
   }
-  return {load,stop,alarm,loadVoice,applyMode,leaveVoiceSettings,review,armed:()=>audioContext?.state==="running",
+  return {load,stop,alarm,loadVoice,applyMode,leaveVoiceSettings,review,providers:()=>providers,armed:()=>audioContext?.state==="running",
     refreshDelivery(){stopPreview();setVoice();},
     resetNotifications(){if(notificationValues)applyNotificationForm(notificationValues);}
   };

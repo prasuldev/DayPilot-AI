@@ -77,6 +77,7 @@
         <span class="mobile-brand brand"><img src="./assets/mark.svg" alt=""><span>dave<span class="dot-ai">.ai</span></span></span>
         <span class="crumb">Workspace</span>
         <p id="chat-title">Overview</p>
+        <button id="ai-picker" type="button" class="subtle" aria-haspopup="dialog" title="Choose an AI provider">Choose AI</button>
         <div class="header-actions">
           <details id="chat-menu" hidden>
             <summary>Manage chat</summary>
@@ -383,11 +384,20 @@
             <div class="setting-row"><span>Scheduled reminders</span><button class="subtle" data-manage="reminder">Manage</button></div>
           </section>
           <section id="settings-apps" hidden aria-label="Apps">
+            <div class="ai-config">
+              <label for="ai-choice">AI provider</label>
+              <small id="app-model">Checking connection…</small>
+              <div class="ai-actions">
+                <select id="ai-choice" aria-describedby="ai-detail"></select>
+                <button id="ai-use" type="button" disabled>Use provider</button>
+              </div>
+              <small id="ai-detail" role="status"></small>
+              <small>Chat and browser voice share your question, enabled reply preferences and recent turns with the chosen provider. Switching clears Memory and Search and ends any active voice session. API charges may apply.</small>
+            </div>
+            <label class="setting-row"><span>Basic tools only<small>Skip AI providers on this device. Keep calculations, tasks, reminders, saved notes and optional Wikipedia. Your browser may process speech. Basic replies are temporary.</small></span><input type="checkbox" role="switch" id="setting-toolsOnly"></label>
             <div class="setting-row"><span>Gmail &amp; Google Calendar<small id="app-google">Checking connection…</small></span><button class="subtle" data-manage="google-status">Manage</button></div>
             <div class="setting-row"><span>Mobile verification<small id="app-mobile">Checking connection…</small></span><button class="subtle" data-manage="phone-status">Manage</button></div>
             <div class="setting-row"><span>Calls &amp; WhatsApp<small id="app-line">Checking connection…</small></span><button class="subtle" data-manage="line-status">Manage</button></div>
-            <div class="setting-row"><span>AI assistant<small id="app-model">Checking connection…</small></span></div>
-            <label class="setting-row"><span>Basic tools only<small>Skip OpenAI for chat and voice on this device. Keep calculations, tasks, reminders, saved notes and optional Wikipedia. Your browser may process speech. Basic replies are temporary.</small></span><input type="checkbox" role="switch" id="setting-toolsOnly"></label>
             <small class="settings-note">Opening these controls does not connect an account or send a message.</small>
           </section>
           <section id="settings-data" hidden aria-label="Data controls">

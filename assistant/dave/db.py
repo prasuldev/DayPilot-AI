@@ -1,5 +1,5 @@
 from sqlalchemy import Boolean, ForeignKey, Integer, String, Text
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
 class Base(DeclarativeBase):
@@ -78,6 +78,14 @@ class Conversation(Base):
     updated_at: Mapped[str] = mapped_column(String(40))
 
 
+class TurnProvider(Base):
+    """Missing rows are legacy OpenAI conversations. No transcript or key is duplicated."""
+    __tablename__ = "chat_turn_providers"
+    turn_id: Mapped[int] = mapped_column(ForeignKey("chat_turns.id", ondelete="CASCADE"), primary_key=True)
+    provider: Mapped[str] = mapped_column(String(32))
+    sent: Mapped[bool] = mapped_column(Boolean)
+
+
 class ChatTurn(Base):
     __tablename__ = "chat_turns"
 
@@ -87,3 +95,4 @@ class ChatTurn(Base):
     answer: Mapped[str | None] = mapped_column(Text)
     sources: Mapped[str] = mapped_column(Text, default="[]")
     error: Mapped[str | None] = mapped_column(Text)
+    route: Mapped[TurnProvider | None] = relationship(lazy="joined", cascade="all, delete-orphan")

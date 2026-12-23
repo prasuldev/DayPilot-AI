@@ -7,7 +7,7 @@ const aliases = {
   personalization: "name answer style profile custom instructions language memory",
   voice: "audio microphone mic speaker sound voice speech rate speed soft delivery volume read aloud",
   notifications: "reminder delivery alarm email sms sound campaigns marketing",
-  apps: "connections integrations google gmail calendar twilio whatsapp calls phone",
+  apps: "connections integrations google gmail calendar twilio whatsapp calls phone ai provider model gpt chatgpt openai claude anthropic muse meta gemini grok groq deepseek mistral ollama openrouter",
   data: "privacy export download history delete forget memory reset",
   security: "sign out logout sessions devices verification phone",
   account: "email profile name sign out logout timezone",
@@ -60,7 +60,10 @@ export function setupSettings(api, preferences, chat, connections) {
       }
       const value = input.type === "checkbox" ? input.checked : input.type === "range" ? input.valueAsNumber : input.value;
       update({[key]: value});
-      if (key === "toolsOnly") connections.applyMode();
+      if (key === "toolsOnly") {
+        connections.applyMode();
+        describeProvider();
+      }
     };
   }
   el("setting-memory").onchange = () => {
@@ -123,6 +126,43 @@ export function setupSettings(api, preferences, chat, connections) {
     }
   }
 
+  const choice = el("ai-choice"), use = el("ai-use"), detail = el("ai-detail");
+  function describeProvider() {
+    const item = connections.providers().find(p => p.id === choice.value);
+    const active = item?.id === preferences.get().provider && !preferences.get().toolsOnly;
+    use.disabled = !item?.configured || active;
+    use.textContent = active && item?.configured ? "Selected" : "Use provider";
+    if (!item) {
+      detail.textContent = "Provider list unavailable. Reload Dave to check the server.";
+    } else if (!item.configured) {
+      const setup = item.id === "ollama" ? "Run Ollama on Dave’s server and set " : "Ask the server owner to set ";
+      detail.textContent = setup + item.variables.join(", ") + ". Keep API keys out of chat.";
+    } else {
+      const scope = item.id === "openai" ? "Supports web search. Realtime voice is separate." :
+        item.id === "ollama" ? "Runs on Dave’s server. Browser speech may use another service." :
+        item.id === "openrouter" ? "OpenRouter forwards questions to the server’s chosen model host." :
+        "Uses browser voice and optional Wikipedia lookup.";
+      detail.textContent = "Configured on the server. Access and credits are unverified. " + scope;
+    }
+  }
+  function populateProviders() {
+    const items = connections.providers();
+    choice.replaceChildren(...items.map(item => new Option(
+      item.label + (item.configured ? "" : " · Setup needed"), item.id)));
+    choice.value = preferences.get().provider;
+    describeProvider();
+  }
+  choice.onchange = describeProvider;
+  use.onclick = () => {
+    const item = connections.providers().find(p => p.id === choice.value);
+    if (!item?.configured || use.disabled) return;
+    memory.checked = el("setting-memory").checked = false;
+    el("question").elements.search.checked = false;
+    update({provider: item.id, toolsOnly:false});
+    connections.applyMode();
+    describeProvider();
+    if (!feedback.textContent) feedback.textContent = item.label + " selected on this device. No question was sent.";
+  };
   function select(key) {
     if (page === "voice" && key !== page) connections.leaveVoiceSettings();
     page = key;
@@ -138,6 +178,7 @@ export function setupSettings(api, preferences, chat, connections) {
     }
     el("settings-scroll").scrollTop = 0;
     mobile.value = key;
+    if (key === "apps") populateProviders();
     if (key === "security") void countSessions();
   }
   function filter(preferred) {
@@ -164,17 +205,19 @@ export function setupSettings(api, preferences, chat, connections) {
     }
     if (event.key === "Enter" && page) el("settings-title").focus();
   };
-  el("settings-open").onclick = () => {
+  function openSettings(category) {
     if (!profile) return;
     search.value = "";
     populateProfile();
     el("setting-memory").checked = memory.checked;
     el("settings-zone").textContent = Intl.DateTimeFormat().resolvedOptions().timeZone;
     el("settings-delivery").append(notifications);
-    filter("general");
+    filter(category);
     dialog.showModal();
     el("settings-title").focus();
-  };
+  }
+  el("settings-open").onclick = () => openSettings("general");
+  el("ai-picker").onclick = () => openSettings("apps");
   dialog.addEventListener("close", () => {
     if (dialog.open) return;
     sessionRequest++;
@@ -253,8 +296,8 @@ export function setupSettings(api, preferences, chat, connections) {
   });
   el("reset-local").onclick = () => {
     if (!window.confirm("Reset appearance, typing and voice settings in this browser?")) return;
-    const {toolsOnly, suggestMemory} = preferences.get();
-    update({...normalize(), toolsOnly, suggestMemory});
+    const {toolsOnly, suggestMemory, provider} = preferences.get();
+    update({...normalize(), toolsOnly, suggestMemory, provider});
     el("theme").value = "System";
     el("theme").dispatchEvent(new Event("change"));
     const stored = connections.loadVoice(true);

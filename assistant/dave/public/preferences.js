@@ -16,6 +16,7 @@ export function normalize(raw) {
     motion: raw?.motion === true,
     enter: raw?.enter !== false,
     toolsOnly: raw?.toolsOnly === true,
+    provider: oneOf(raw?.provider, ["openai", "claude", "muse", "gemini", "mistral", "deepseek", "grok", "groq", "openrouter", "ollama"]),
     suggestMemory: raw?.suggestMemory === true,
   };
 }

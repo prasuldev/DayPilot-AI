@@ -147,7 +147,7 @@ test('a failed preview offers a non-metered mode without a retry or a microphone
   assert.equal(prefs.toolsOnly,true);
   assert.equal(f.el('live-recovery').hidden,true);
   assert.equal(f.el('live-sample-row').hidden,true);
-  assert.match(f.el('app-model').textContent,/OpenAI off/);
+  assert.match(f.el('app-model').textContent,/AI providers off/);
   await f.run();
   assert.equal(f.calls.length,1);
 });

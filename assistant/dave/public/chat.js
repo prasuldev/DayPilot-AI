@@ -98,12 +98,12 @@ export function setupChat(api, run, preferences, connections) {
     }
   }
 
-  function message(role, body, sources = [], isError = false, topic = null, retryText = null) {
+  function message(role, body, sources = [], isError = false, topic = null, retryText = null, provider = null) {
     const li = document.createElement("li");
     li.className = `message message-${role}${isError ? " message-error" : ""}`;
     const name = document.createElement("strong");
     name.className = "speaker";
-    name.textContent = role === "user" ? "You" : "Dave";
+    name.textContent = role === "user" ? "You" : provider ? "Dave · " + provider : "Dave";
     const content = document.createElement("p");
     content.className = "message-body";
     content.textContent = topic ? "I can check Wikipedia. Only the topic below will be sent." : body;
@@ -206,7 +206,7 @@ export function setupChat(api, run, preferences, connections) {
     messages.replaceChildren(...turns.flatMap((turn) => [
       message("user", turn.prompt),
       message("assistant", turn.answer ?? turn.error ?? "A reply has not been saved.", turn.sources, !turn.answer,
-        turn.suggested_topic, turn.error ? turn.prompt : null),
+        turn.suggested_topic, turn.error ? turn.prompt : null, turn.provider),
     ]));
     const latest = turns.at(-1);
     if (waiting && !(latest?.prompt === pending.text && !latest.answer && !latest.error)) {
@@ -363,7 +363,7 @@ export function setupChat(api, run, preferences, connections) {
       }
       const result = await api(`/conversations/${id}/turns`, "POST", {
         message: text, search_web: !wiki && data.has("search"), include_saved_memory: !wiki && data.has("memory"),
-        lookup_wikipedia: wiki,
+        lookup_wikipedia: wiki, provider: mode.provider || "openai",
       });
       if (version !== accountVersion) return;
       if (id === current) {

@@ -3,6 +3,13 @@ import assert from 'node:assert/strict';
 import {setupChat} from '../dave/public/chat.js';
 import {memoryIntent} from '../dave/public/memory.js';
 
+test('typed questions use only the provider chosen for this account', async t=>{
+  const {send,calls}=fixture(t,{provider:"muse"});
+  await send('Explain tides.');
+  assert.deepEqual(calls.map(([path])=>path),['/conversations','/conversations/1/turns']);
+  assert.equal(calls[1][2].provider,"muse");
+});
+
 function fixture(t, options = {}) {
   const nodes=new Map();
   const calls=[];

@@ -21,12 +21,13 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import AwareDatetime, BaseModel, EmailStr, Field, StrictBool, StringConstraints
+from pydantic import AwareDatetime, BaseModel, EmailStr, Field, StrictBool, StringConstraints, field_validator
 from sqlalchemy import create_engine, func, select, delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .db import Base, ChatTurn, Conversation, LoginSession, Memory, Personalization, Plan, Reminder, Task, User
+from . import ai_models
+from .db import Base, ChatTurn, Conversation, LoginSession, Memory, Personalization, Plan, Reminder, Task, TurnProvider, User
 from .intelligence import IntelligenceUnavailable, ask_openai
 from .knowledge import LIVE, UNAVAILABLE, calculate, conversation_reply, local_answer, topic_for
 from .personalization import Profile, personalized_question, read_profile
@@ -83,10 +84,18 @@ class MemorySearch(BaseModel):
 
 
 class QuestionInput(BaseModel):
+    provider: str = "openai"
     lookup_wikipedia: bool = Field(default=False, strict=True)
     message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
     search_web: bool = False
     include_saved_memory: bool = False
+
+    @field_validator("provider")
+    @classmethod
+    def known_provider(cls, value):
+        if value not in ai_models.PROVIDERS:
+            raise ValueError("Unknown provider")
+        return value
 
 
 VoiceText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
@@ -237,8 +246,24 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
         response.set_cookie(COOKIE, token, max_age=SESSION_SECONDS, secure=secure, httponly=True, samesite="strict")
         return {"email": user.email}
 
-    def model_config():
-        return os.getenv("OPENAI_API_KEY"), os.getenv("DAVE_OPENAI_MODEL")
+    def use_model(data):
+        if data.lookup_wikipedia or getattr(data, "tools_only", False):
+            return False
+        if data.provider != "openai":
+            if data.search_web:
+                raise HTTPException(422, "Choose Wikipedia or switch to OpenAI GPT for web search.")
+            if not ai_models.configured(data.provider):
+                raise HTTPException(503, "Selected AI is unavailable. Choose a provider in Settings → Apps.")
+        return ai_models.configured(data.provider)
+
+    async def ask_model(data, question, memory, history):
+        spoken = getattr(data, "spoken", False)
+        if data.provider == "openai":
+            return await ask_openai(question, memory=memory, search_web=data.search_web,
+                                    api_key=os.environ["OPENAI_API_KEY"], model=os.environ["DAVE_OPENAI_MODEL"],
+                                    history=history, spoken=spoken)
+        return await ai_models.ask_alternative(data.provider, question, memory=memory,
+                                              history=history, spoken=spoken)
 
     def quick_reply(data, history):
         # Keep small, complete requests independent of the cloud provider.
@@ -253,6 +278,8 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
 
     def turn_data(turn):
         data = {**serialize(turn, "prompt", "answer", "error"), "sources": json.loads(turn.sources)}
+        if turn.route and turn.route.sent:
+            data["provider"] = ai_models.PROVIDERS[turn.route.provider].label
         question = turn.prompt.casefold()
         if turn.error == UNAVAILABLE and not LIVE.search(question) and not question.startswith((
             "write ", "plan ", "compose ", "create ", "draft ", "help ", "make ", "generate ", "translate "
@@ -466,12 +493,11 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
                              or sum(len(q) + len(a) for q, a in data.history) > 8000):
             raise HTTPException(422, "Invalid or oversized temporary history.")
         limit(db, user.id, "ai", 60)
-        api_key, model = model_config()
         if result := quick_reply(data, data.history):
             return result
         if data.tools_only and data.search_web:
             raise HTTPException(422, "Web search requires cloud AI. Choose Wikipedia for a public topic.")
-        if data.tools_only or data.lookup_wikipedia or not (api_key and model):
+        if not use_model(data):
             try:
                 return await local_answer(data, data.history)
             except IntelligenceUnavailable as error:
@@ -479,8 +505,7 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
         memory = context_notes(db, user, data)
         try:
             question = personalized_question(db, user, data.message, spoken=data.spoken)
-            return await ask_openai(question, memory=memory, search_web=data.search_web,
-                                    api_key=api_key, model=model, history=data.history, spoken=data.spoken)
+            return await ask_model(data, question, memory, data.history)
         except IntelligenceUnavailable as error:
             raise HTTPException(502, str(error)) from error
 
@@ -522,6 +547,8 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
     @app.delete("/conversations/{conversation_id}", status_code=204)
     def delete_conversation(conversation_id: int, user: User = Depends(current_user), db: Session = Depends(database)):
         conversation = owned(Conversation, conversation_id, user, db)
+        ids = select(ChatTurn.id).where(ChatTurn.conversation_id == conversation.id)
+        db.execute(delete(TurnProvider).where(TurnProvider.turn_id.in_(ids)))
         db.execute(delete(ChatTurn).where(ChatTurn.conversation_id == conversation.id))
         db.delete(conversation)
         db.commit()
@@ -530,17 +557,22 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
     async def send_turn(conversation_id: int, data: QuestionInput,
                         user: User = Depends(current_user), db: Session = Depends(database)):
         conversation = owned(Conversation, conversation_id, user, db)
+        # Legacy chats used OpenAI. A provider switch never shares another provider's turns.
+        same_provider = ChatTurn.route.has(TurnProvider.provider == data.provider)
+        if data.provider == "openai":
+            same_provider = same_provider | ~ChatTurn.route.has()
         prior = list(db.scalars(
-            select(ChatTurn).where(ChatTurn.conversation_id == conversation.id, ChatTurn.answer.is_not(None))
+            select(ChatTurn).where(ChatTurn.conversation_id == conversation.id,
+                                   ChatTurn.answer.is_not(None), same_provider)
             .order_by(ChatTurn.id.desc()).limit(6)
         ))
         history = [(turn.prompt, turn.answer) for turn in reversed(prior)]
         limit(db, user.id, "ai", 60)
-        api_key, model = model_config()
         quick = quick_reply(data, history)
-        cloud = api_key and model and not data.lookup_wikipedia and not quick
+        cloud = not quick and use_model(data)
         memory = context_notes(db, user, data) if cloud else []
-        turn = ChatTurn(conversation_id=conversation.id, prompt=data.message)
+        turn = ChatTurn(conversation_id=conversation.id, prompt=data.message,
+                        route=TurnProvider(provider=data.provider, sent=cloud))
         if not conversation.title:
             conversation.title = " ".join(data.message.split())[:95]
         conversation.updated_at = utc(datetime.now(timezone.utc))
@@ -554,8 +586,7 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
                 result = quick
             elif cloud:
                 question = personalized_question(db, user, data.message)
-                result = await ask_openai(question, memory=memory, search_web=data.search_web,
-                                          api_key=api_key, model=model, history=history)
+                result = await ask_model(data, question, memory, history)
             else:
                 result = await local_answer(data, history)
         except IntelligenceUnavailable as error:

@@ -137,15 +137,34 @@ async function browserFixture(t, request, ai=false, preferences) {
       replies.push(reply);
     }
   };
-  setupConnections(async (path,...args)=>{
+  const connections=setupConnections(async (path,...args)=>{
     if(path==='/integrations/status')return {available:{voice:false,ai}};
     if(request)return request(path,...args);
     throw new Error('Unexpected request '+path);
   },fn=>fn,()=>{},preferences);
+  if(preferences?.get().provider==='claude'){
+    connections.providers().push({id:'claude',label:'Claude',configured:true});
+    connections.applyMode(false);
+  }
   const button=el('voice-call');
   await button.onclick();
   return {el,inputs,replies,events,button,mute:el('voice-mute'),status:el('call-status')};
 }
+
+test('a Claude voice question uses the selected provider without starting OpenAI Realtime',async t=>{
+  const sent=[];
+  const f=await browserFixture(t,async (path,method,data)=>{
+    sent.push({path,data});return {answer:'A sample answer.'};
+  },true,{get:()=>({provider:'claude',locale:'en-US',speed:95,volume:90})});
+  f.inputs[0].hear('What makes the sky blue?');
+  for(let i=0;i<8;i++)await Promise.resolve();
+  assert.equal(sent.length,1);
+  assert.equal(sent[0].path,'/intelligence/ask');
+  assert.equal(sent[0].data.provider,'claude');
+  assert.equal(sent[0].data.search_web,false);
+  assert.equal(f.el('ai-picker').textContent,'Claude');
+  await f.button.onclick();
+});
 
 test('browser voice memory waits for confirmation and cancels cleanly', async t=>{
   const sent=[];

@@ -11,7 +11,7 @@ from email.message import EmailMessage
 from urllib.parse import urlencode
 
 import httpx
-from . import reception
+from . import ai_models, reception
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 from fastapi import Depends, HTTPException, Request, Response
@@ -178,8 +178,9 @@ def install(app, database, current_user, origin, mount_path=""):
             'phone': prefs.phone, 'reminder_channel': prefs.reminder_channel,
             'email_marketing': prefs.email_marketing, 'sms_marketing': prefs.sms_marketing,
             'google_connected': db.get(GoogleConnection, user.id) is not None,
+            'ai_providers': ai_models.catalog(),
             'available': {
-                'ai': providers.configured('OPENAI_API_KEY', 'DAVE_OPENAI_MODEL'),
+                'ai': ai_models.configured('openai'),
                 'voice': providers.configured('OPENAI_API_KEY', 'DAVE_REALTIME_MODEL'),
                 'google': providers.configured('GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'DAVE_ENCRYPTION_KEY'),
                 'email': providers.configured('RESEND_API_KEY', 'DAVE_EMAIL_FROM'),

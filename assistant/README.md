@@ -19,6 +19,8 @@ Open http://127.0.0.1:8000 and register a development account. Use the same orig
 
 On the existing DayPilot Render hostname, the mounted server uses `gpt-5.4-mini` for chat and `gpt-realtime-2.1-mini` for Realtime when the operator adds `OPENAI_API_KEY`. Both services are metered. Set the corresponding model variable to override it, or explicitly set it to an empty string to disable that service. Other deployments require explicit model names.
 
+Choose **Settings → Apps → AI provider** for chat and browser voice. The [provider setup guide](AI-PROVIDERS.md) covers API keys, model selection, privacy and testing. Existing OpenAI users keep their selection. Dave adds a chat_turn_providers table at startup so recent turns from one provider are excluded from another provider’s context.
+
 For the OpenAI Responses adapter, supply `OPENAI_API_KEY` and `DAVE_OPENAI_MODEL` as server environment values. Choose a model that supports Responses web search. Questions can include recent exchanges and explicitly enabled saved memory. Configured credentials do not guarantee a balance or model access. Automated tests use provider fixtures.
 
 ## Basic tools and memory controls

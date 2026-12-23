@@ -77,7 +77,7 @@ def response_text(payload):
     ]}
 
 
-async def ask_openai(message, *, memory, search_web, api_key, model, history=(), spoken=False):
+def question_context(message, *, memory, search_web, history, spoken):
     instructions = (
         ASSISTANT_GUIDANCE + (SPEECH_GUIDANCE if spoken else "") +
         "This channel answers questions only. Do not claim to have changed anything. "
@@ -90,6 +90,12 @@ async def ask_openai(message, *, memory, search_web, api_key, model, history=(),
     if memory:
         question = "User-authorized saved context:\n" + "\n".join(memory) + "\n\nQuestion:\n" + message
     conversation.append({"role": "user", "content": question})
+    return instructions, conversation
+
+
+async def ask_openai(message, *, memory, search_web, api_key, model, history=(), spoken=False):
+    instructions, conversation = question_context(
+        message, memory=memory, search_web=search_web, history=history, spoken=spoken)
     body = {
         "model": model, "instructions": instructions, "store": False, "input": conversation,
         "max_output_tokens": 800 if spoken else 1600,
