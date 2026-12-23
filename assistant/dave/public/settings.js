@@ -39,7 +39,7 @@ export function setupSettings(api, preferences, chat, connections) {
     for (const key of ["size", "delivery", "speed", "volume", "locale"]) {
       el("setting-" + key).value = values[key];
     }
-    for (const key of ["motion", "enter"]) el("setting-" + key).checked = values[key];
+    for (const key of ["motion", "enter", "suggestMemory", "toolsOnly"]) el("setting-" + key).checked = values[key];
     el("volume-value").value = values.volume + "%";
     el("speed-value").value = (values.speed / 100).toFixed(2) + "×";
     el("voice-audio").volume = values.volume / 100;
@@ -50,7 +50,7 @@ export function setupSettings(api, preferences, chat, connections) {
     applyDevice();
   }
   for (const accent of accents) accent.onchange = () => update({accent: accent.value});
-  for (const key of ["size", "motion", "enter", "delivery", "speed", "volume", "locale"]) {
+  for (const key of ["size", "motion", "enter", "delivery", "speed", "volume", "locale", "suggestMemory", "toolsOnly"]) {
     const input = el("setting-" + key);
     input.oninput = () => {
       if (key === "delivery") {
@@ -60,6 +60,7 @@ export function setupSettings(api, preferences, chat, connections) {
       }
       const value = input.type === "checkbox" ? input.checked : input.type === "range" ? input.valueAsNumber : input.value;
       update({[key]: value});
+      if (key === "toolsOnly") connections.applyMode();
     };
   }
   el("setting-memory").onchange = () => {
@@ -252,7 +253,8 @@ export function setupSettings(api, preferences, chat, connections) {
   });
   el("reset-local").onclick = () => {
     if (!window.confirm("Reset appearance, typing and voice settings in this browser?")) return;
-    update(normalize());
+    const {toolsOnly, suggestMemory} = preferences.get();
+    update({...normalize(), toolsOnly, suggestMemory});
     el("theme").value = "System";
     el("theme").dispatchEvent(new Event("change"));
     const stored = connections.loadVoice(true);

@@ -2,13 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setupConnections } from '../dave/public/connections.js';
 
-async function fixture(t, request, verified=true) {
+async function fixture(t, request, verified=true, prefs={}) {
   t.mock.timers.enable({apis:['setTimeout']});
   const nodes=new Map(), calls=[], sent=[], peers=[], events={};
   let mic=0;
   function el(id) {
     if (!nodes.has(id)) nodes.set(id,{
-      closest(){return this;}, setAttribute(){}, addEventListener(){}, replaceChildren(){},
+      closest(){return this;}, setAttribute(){}, addEventListener(){}, replaceChildren(){}, reset(){},
       querySelector(){return {};}, parentElement:{}, play:async()=>{},
       elements:{calls:{},whatsapp:{},reminder_channel:{},email_marketing:{},sms_marketing:{},memory:{checked:true}},
     });
@@ -38,7 +38,7 @@ async function fixture(t, request, verified=true) {
     if(path==='/integrations/status')return {email_verified:verified,available:{voice:true,ai:true},reception:{}};
     calls.push({path,method,body,signal});
     return request ? request() : {sdp:'answer'};
-  },action=>action,()=>{},{get:()=>({speed:90,volume:80,delivery:'soft'})});
+  },action=>action,()=>{},{get:()=>({speed:90,volume:80,delivery:'soft',...prefs})});
   t.after(()=>{tools.leaveVoiceSettings();assert.equal(mic,0);});
   await tools.load();
   el('dave-voice').value='male';
@@ -132,6 +132,25 @@ test('an exhausted balance arriving during playback closes the sample',async t=>
   assert.equal(f.peers[0].closed,true);
 });
 
+test('a failed preview offers a non-metered mode without a retry or a microphone request',async t=>{
+  const prefs={toolsOnly:false};
+  const f=await fixture(t,async()=>{throw Object.assign(new Error('OpenAI API credits are exhausted.'),{status:502});},true,prefs);
+  await f.run();
+  assert.equal(f.el('live-recovery').hidden,false);
+  const field=f.el('setting-toolsOnly');
+  field.dispatchEvent=event=>{
+    assert.equal(event.type,'input');
+    prefs.toolsOnly=field.checked;
+    f.tools.applyMode();
+  };
+  f.el('live-basic').onclick();
+  assert.equal(prefs.toolsOnly,true);
+  assert.equal(f.el('live-recovery').hidden,true);
+  assert.equal(f.el('live-sample-row').hidden,true);
+  assert.match(f.el('app-model').textContent,/OpenAI off/);
+  await f.run();
+  assert.equal(f.calls.length,1);
+});
 test('a provider quota error is shown without copying provider details',async t=>{
   const f=await fixture(t);
   await f.run();
@@ -155,5 +174,6 @@ test('the live sample surfaces a safe server access error',async t=>{
   const f=await fixture(t,async()=>{throw Object.assign(new Error('Model unavailable.'),{status:502});});
   await f.run();
   assert.equal(f.el('live-info').textContent,'Model unavailable.');
+  assert.equal(f.el('live-recovery').hidden,true);
   assert.equal(f.peers[0].closed,true);
 });

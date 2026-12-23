@@ -43,6 +43,21 @@ def voice(tmp_path, monkeypatch):
         yield client, calls
 
 
+def test_basic_tools_do_not_contact_configured_ai_or_save_turns(voice):
+    client, calls = voice
+    q = {"message":"25% of 160", "tools_only":True, "include_saved_memory":True}
+    first = client.post("/intelligence/ask", json=q).json()["answer"]
+    assert "40" in first
+    follow = {**q, "message":"double that", "history":[[q["message"], first]]}
+    assert "80" in client.post("/intelligence/ask", json=follow).json()["answer"]
+    assert client.post("/intelligence/ask", json={**follow, "tools_only":False}).status_code == 422
+    assert client.post("/intelligence/ask", json={**q, "search_web":True}).status_code == 422
+    assert client.post("/intelligence/ask", json={**q, "tools_only":"true"}).status_code == 422
+    result = client.post("/intelligence/ask", json={**q, "message":"Write a short story", "spoken":True})
+    assert result.status_code == 503 and "Basic tools" in result.json()["detail"]
+    assert not calls and not client.get("/conversations").json()
+
+
 def test_voice_context_is_temporary_and_permissions_are_explicit(voice):
     client, calls = voice
     question = {"spoken": True, "message": "Explain the second part.", "history": [["Question", "Answer"]]}

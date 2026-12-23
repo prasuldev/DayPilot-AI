@@ -218,3 +218,26 @@ def test_password_recovery(workspace, monkeypatch):
     for value, status in [(PASSWORD,401),(password,200)]:
         assert client.post("/auth/login",headers=HEADERS,json={"email":address,"password":value}).status_code == status
     assert request_link().status_code == 429
+
+
+@pytest.mark.parametrize('status, attempts', [(503, 2), (403, 1)])
+def test_reset_delivery_retry(workspace, monkeypatch, status, attempts):
+    import httpx
+    from dave import providers
+    client, _ = workspace
+    address = 'retry@example.org'
+    register(client, address)
+    monkeypatch.setenv('RESEND_API_KEY', 'test')
+    monkeypatch.setenv('DAVE_EMAIL_FROM', 'sender@example.org')
+    deliveries = []
+
+    async def deliver(self, method, url, **kwargs):
+        deliveries.append((kwargs['headers']['Idempotency-Key'], kwargs['json']['text']))
+        return httpx.Response(status if len(deliveries) == 1 else 200,
+                              request=httpx.Request(method, url), json={'id': 'test'})
+
+    monkeypatch.setattr(providers.httpx.AsyncClient, 'request', deliver)
+    response = client.post('/auth/forgot-password', json={'email': address}, headers=HEADERS)
+    assert response.status_code == 202
+    assert len(deliveries) == attempts
+    assert len(set(deliveries)) == 1

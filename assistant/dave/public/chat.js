@@ -1,8 +1,11 @@
-import {clockReply, command, listReply, normalizeSpeech} from "./voice-dialogue.js";
+import {clockReply, command, listReply, normalizeSpeech, reminderDialogue} from "./voice-dialogue.js";
+import {memoryIntent, recalledText} from "./memory.js";
+import {needsCredits} from "./voice-sample.js";
 
 const byId = (id) => document.getElementById(id);
 
-export function setupChat(api, run, preferences) {
+export function setupChat(api, run, preferences, connections) {
+  let reminder = reminderDialogue();
   const composer = byId("question");
   const prompt = byId("prompt");
   const sendButton = byId("send-message");
@@ -122,6 +125,21 @@ export function setupChat(api, run, preferences) {
         prompt.focus();
       };
       li.append(retry);
+      if (needsCredits(body) && !preferences?.get().toolsOnly) {
+        const basic = document.createElement("button");
+        basic.type = "button";
+        basic.className = "subtle lookup-topic";
+        basic.textContent = "Use basic tools only";
+        basic.onclick = () => {
+          if (!li.isConnected || pending) return;
+          const input = byId("setting-toolsOnly");
+          input.checked = true;
+          input.dispatchEvent(new Event("input", {bubbles:true}));
+          status.textContent = "Basic tools on. Change this in Settings → Apps. Your question wasn’t resent.";
+          showConversation();
+        };
+        li.append(basic);
+      }
     }
     if (topic) {
       const lookup = document.createElement("button");
@@ -209,6 +227,7 @@ export function setupChat(api, run, preferences) {
   }
 
   async function open(id = null) {
+    reminder = reminderDialogue();
     if (composer.dataset.lookup === "wikipedia") {
       composer.elements.search.checked = false;
       composer.elements.search.dispatchEvent(new Event("change"));
@@ -231,6 +250,8 @@ export function setupChat(api, run, preferences) {
   }
 
   function reset() {
+    reminder = reminderDialogue();
+    byId("memory").reset();
     panel(null);
     accountVersion += 1;
     selectionVersion += 1;
@@ -273,19 +294,61 @@ export function setupChat(api, run, preferences) {
     status.textContent = "";
     showConversation();
     try {
-      // Personal lists stay in this tab, outside saved chats and future AI requests.
-      if (!wiki && !data.has("search")) {
-        const query = normalizeSpeech(text);
-        const list = command(query)?.list;
+      // Private actions and lookups never enter saved chats or future AI requests.
+      const query = normalizeSpeech(text);
+      const mode = preferences?.get() || {};
+      const stillHere = () => version === accountVersion && selection === selectionVersion;
+      const temporary = (answer, extras = {}) => {
+        if (!stillHere()) return;
+        turns.push({id: Symbol(), prompt:text, answer, temporary:true, ...extras});
+        status.textContent = "This reply is only visible in this tab.";
+      };
+      const note = !topic && memoryIntent(query, mode.suggestMemory && !text.includes("?"));
+      if (note) {
+        if (note.prompt) return temporary(note.prompt);
+        if ("topic" in note) return temporary(recalledText(await api("/memories/recall", "POST", {topic:note.topic})));
+        const draft = byId("memory").elements.text;
+        if (draft.value.trim() && draft.value !== note.body.text) {
+          prompt.value = text;
+          status.textContent = "Save or discard your existing memory draft first.";
+          return;
+        }
+        draft.value = note.body.text;
+        panel("memory");
+        draft.focus();
+        return;
+      }
+      if (!topic) {
+        const action = reminder(query) || command(query);
+        if (action?.prompt) return temporary(action.prompt.replace("Say review", "Type review"));
+        if (action?.path) {
+          const name = action.path === "/tasks" ? "task" : "reminder";
+          connections.review("Save this " + name + "?", action.label, async () => {
+            if (!stillHere()) return;
+            await api(action.path, "POST", action.body);
+            if (!stillHere()) return;
+            status.textContent = name === "task" ? "Task saved." : "Reminder saved.";
+            document.dispatchEvent(new Event("refresh-tools"));
+          }, () => {
+            if (stillHere()) status.textContent = "Cancelled. Nothing was saved.";
+          }, "Save " + name);
+          return;
+        }
+        const list = action?.list;
         const clock = clockReply(query);
         if (list || clock) {
           const answer = clock || listReply(list, await api("/workspace"));
-          if (version === accountVersion && selection === selectionVersion) {
-            turns.push({id: Symbol(), prompt: text, answer, temporary: true});
-            status.textContent = "This reply is only visible in this tab.";
-          }
-          return;
+          return temporary(answer);
         }
+      }
+      if (mode.toolsOnly) {
+        const previous = turns.at(-1);
+        const history = !wiki && previous?.basic && previous.answer
+          ? [[previous.prompt.slice(0, 2000), previous.answer.slice(0, 2000)]] : [];
+        const result = await api("/intelligence/ask", "POST", {
+          message:text, tools_only:true, lookup_wikipedia:wiki, history,
+        });
+        return temporary(result.answer, {basic:!wiki, sources:result.sources});
       }
       if (!id) {
         const created = await api("/conversations", "POST");

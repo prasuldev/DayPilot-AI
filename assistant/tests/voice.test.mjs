@@ -17,6 +17,49 @@ function fixture() {
   return getElementById;
 }
 
+test('mobile verification closes after success and blocks duplicate submissions', async () => {
+  const el = fixture();
+  el('answering').elements = {calls:{},whatsapp:{}};
+  el('answering').querySelector = () => ({});
+  el('preferences').elements = {reminder_channel:{},email_marketing:{},sms_marketing:{}};
+  for (const id of ['phone-start','phone-verify']) {
+    el(id).reset = () => {};
+    el(id).elements = {code:{focus(){}},phone:{focus(){}}};
+  }
+  const status = {email_verified:true,phone_verified:false,available:{otp:true},reception:{}};
+  const handlers = {};
+  let checks = 0;
+  const api = async path => {
+    if (path === '/integrations/status') return status;
+    if (path === '/verify/phone/start') status.phone_verification_pending = true;
+    if (path === '/verify/phone/check') {
+      checks++;
+      status.phone_verified = true;
+      status.phone_verification_pending = false;
+      status.phone = '+12025550123';
+    }
+  };
+  const tools = setupConnections(api, fn=>fn, (id,fn)=>{handlers[id]=fn});
+  await tools.load();
+  assert.equal(el('phone-verify').hidden, true);
+  await handlers['phone-start']([['phone','+12025550123']]);
+  assert.equal(el('phone-verify').hidden, false);
+  const submit = () => handlers['phone-verify']([['code','123456']]);
+  await Promise.all([submit(),submit()]);
+  await submit();
+  assert.equal(checks, 1);
+  assert.equal(el('notice').textContent, 'Mobile number verified.');
+  assert.equal(el('phone-verify').hidden, true);
+  assert.equal(el('phone-start').hidden, true);
+  assert.equal(el('change-phone').hidden, false);
+  el('change-phone').onclick();
+  assert.equal(el('phone-start').hidden, false);
+  assert.equal(el('phone-verify').hidden, true);
+  await handlers['phone-start']([['phone','+12025550124']]);
+  await tools.load();
+  assert.equal(el('phone-verify').hidden, false);
+});
+
 test('cancel while waiting for microphone releases late tracks and never starts a call', async () => {
   const getElementById=fixture();
   let allow;
@@ -103,6 +146,34 @@ async function browserFixture(t, request, ai=false, preferences) {
   await button.onclick();
   return {el,inputs,replies,events,button,mute:el('voice-mute'),status:el('call-status')};
 }
+
+test('browser voice memory waits for confirmation and cancels cleanly', async t=>{
+  const sent=[];
+  const f=await browserFixture(t, async (...args)=>{sent.push(args);},true);
+  f.inputs[0].hear('Remember that I like green tea');
+  assert.equal(f.el('action-review').open,true);
+  assert.equal(f.el('action-confirm').textContent,'Save memory');
+  assert.deepEqual(sent,[]);
+  f.el('action-cancel').onclick();
+  assert.deepEqual(sent,[]);
+  await f.button.onclick();
+  f.inputs.at(-1).hear('Remember that I like red tea');
+  await f.el('action-confirm').onclick();
+  assert.deepEqual(sent,[['/memories','POST',{text:'I like red tea'}]]);
+});
+
+test('basic browser voice skips cloud AI even with a configured provider', async t=>{
+  const sent=[];
+  const settings={get:()=>({toolsOnly:true,locale:'en-US',speed:94,volume:100,delivery:'soft'})};
+  const f=await browserFixture(t,async (...args)=>{sent.push(args);return {answer:'Forty two.'};},true,settings);
+  f.inputs[0].hear('six times seven');
+  for(let n=0;n<8;n++)await Promise.resolve();
+  assert.equal(sent.length,1);
+  assert.equal(sent[0][0],'/intelligence/ask');
+  assert.equal(sent[0][2].tools_only,true);
+  assert.equal(sent[0][2].include_saved_memory,undefined);
+  assert.equal(f.replies.at(-1).text,'Forty two.');
+});
 
 test('browser speech applies the chosen language, speed, volume and soft speaker priority',async t=>{
   const settings={get:()=>({locale:'en-IN',speed:89,volume:75,delivery:'soft'})};

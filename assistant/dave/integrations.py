@@ -1,4 +1,5 @@
 """Authenticated integrations, verification and consent-aware notification delivery."""
+import asyncio
 import base64
 import hashlib
 import json
@@ -16,12 +17,13 @@ from argon2.exceptions import VerifyMismatchError
 from fastapi import Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import AwareDatetime, BaseModel, EmailStr, Field
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import String, cast, delete, func, literal, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from typing import Literal
 
 from . import providers
+from .calendar_availability import read_busy
 from .db import User, Reminder, Memory, LoginSession
 from .integration_models import Preferences, Challenge, GoogleConnection, Delivery, Campaign
 from .intelligence import ASSISTANT_GUIDANCE, SPEECH_GUIDANCE, usage_limit_message
@@ -138,6 +140,24 @@ async def google(db, user, method, path, **kwargs):
                                    headers={'Authorization': f'Bearer {token}'}, **kwargs)
 
 
+async def primary_busy(db, user, start, end):
+    """A partial result must never become a checked plan."""
+    verified(db, user)
+
+    async def fetch_page(params):
+        limit(db, user.id, 'google-read', 120)
+        return await google(db, user, "GET", "calendar/v3/calendars/primary/events", params=params)
+
+    try:
+        return await asyncio.wait_for(read_busy(start, end, fetch_page), timeout=30)
+    except HTTPException as error:
+        if error.status_code in (409, 429):
+            raise
+    except (asyncio.TimeoutError, ValueError, KeyError, TypeError, OverflowError):
+        pass
+    raise HTTPException(503, "Dave couldn’t check the full calendar range. Try again or build a manual plan.")
+
+
 def install(app, database, current_user, origin, mount_path=""):
     reception.install_reception(app, database, current_user, origin, limit)
 
@@ -149,8 +169,11 @@ def install(app, database, current_user, origin, mount_path=""):
     @app.get('/integrations/status')
     def status(user=Depends(current_user), db: Session = Depends(database)):
         prefs = preferences(db, user)
+        challenge = db.get(Challenge, f'phone:{user.id}')
         return {
             'email_verified': prefs.email_verified, 'phone_verified': prefs.phone_verified,
+            'phone_verification_pending': bool(challenge and challenge.expires >= time.time()
+                                               and challenge.attempts < 5),
             'reception': reception.state(db, prefs),
             'phone': prefs.phone, 'reminder_channel': prefs.reminder_channel,
             'email_marketing': prefs.email_marketing, 'sms_marketing': prefs.sms_marketing,
@@ -530,24 +553,32 @@ def install(app, database, current_user, origin, mount_path=""):
 
 async def deliver_due(db, origin):
     now = datetime.now(timezone.utc).isoformat(timespec='microseconds')
-    reminders = list(db.scalars(select(Reminder).where(Reminder.acknowledged.is_(False), Reminder.due_at <= now).limit(500)))
-    for reminder in reminders:
-        prefs = db.get(Preferences, reminder.user_id)
-        if not prefs or prefs.reminder_channel == 'browser':
-            continue
+    # Apply the batch limit after excluding browser-only and previously claimed rows.
+    # Otherwise the first 500 unacknowledged reminders can block a whole workspace.
+    already_queued = select(Delivery.key).where(
+        Delivery.key == literal('reminder:') + cast(Reminder.id, String)
+    ).exists()
+    reminders = db.execute(
+        select(Reminder, Preferences.reminder_channel)
+        .join(Preferences, Preferences.user_id == Reminder.user_id)
+        .where(Reminder.acknowledged.is_(False), Reminder.due_at <= now, ~already_queued,
+               ((Preferences.reminder_channel == 'email') & Preferences.email_verified.is_(True)) |
+               ((Preferences.reminder_channel == 'sms') & Preferences.phone_verified.is_(True)))
+        .order_by(Reminder.due_at, Reminder.id).limit(500)
+    ).all()
+    for reminder, channel in reminders:
         key = f'reminder:{reminder.id}'
-        if db.get(Delivery, key):
-            continue
         try:
             with db.begin_nested():
-                db.add(Delivery(key=key, user_id=reminder.user_id, channel=prefs.reminder_channel,
+                db.add(Delivery(key=key, user_id=reminder.user_id, channel=channel,
                                 subject='Dave reminder', body=reminder.title, created_at=int(time.time())))
                 db.flush()
         except IntegrityError:
             pass
     db.commit()
     counts = {'accepted': 0, 'failed': 0, 'skipped': 0}
-    keys = list(db.scalars(select(Delivery.key).where(Delivery.status == 'queued').limit(100)))
+    keys = list(db.scalars(select(Delivery.key).where(Delivery.status == 'queued')
+                           .order_by(Delivery.created_at, Delivery.key).limit(100)))
     for key in keys:
         # Claim and commit before the external call: never automatically duplicate an ambiguous send.
         claimed = db.execute(update(Delivery).where(Delivery.key == key, Delivery.status == 'queued').values(status='sending')).rowcount
@@ -559,9 +590,14 @@ async def deliver_due(db, origin):
         is_campaign = key.startswith('campaign:')
         allowed = prefs and user and ((item.channel == 'email' and prefs.email_verified and (not is_campaign or prefs.email_marketing))
                   or (item.channel == 'sms' and prefs.phone_verified and (not is_campaign or prefs.sms_marketing)))
-        if key.startswith('reminder:'):
-            reminder = db.get(Reminder, int(key.split(':')[1]))
-            allowed = allowed and reminder and not reminder.acknowledged and prefs.reminder_channel == item.channel
+        if is_campaign:
+            allowed = allowed and os.getenv('DAVE_CAMPAIGNS_ENABLED') == '1'
+        elif key.startswith('reminder:') and key[9:].isdecimal():
+            reminder = db.get(Reminder, int(key[9:]))
+            allowed = (allowed and reminder and reminder.user_id == item.user_id and not reminder.acknowledged
+                       and reminder.due_at <= now and prefs.reminder_channel == item.channel)
+        else:
+            allowed = False
         if not allowed:
             item.status = 'skipped'
             counts['skipped'] += 1

@@ -40,6 +40,58 @@ def test_account_preferences_are_scoped_and_validated(accounts):
     assert current.put("/account/profile", json={}).json() == original
 
 
+def test_recall_relevance_paging_duplicates_and_deletion(accounts, monkeypatch):
+    current, other, url = accounts
+    calls = []
+    async def capture(_message, **kwargs):
+        calls.append(kwargs["memory"])
+        return {"answer": "Sample", "sources": []}
+    monkeypatch.setattr("dave.app.ask_openai", capture)
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    monkeypatch.setenv("DAVE_OPENAI_MODEL", "fixture")
+    note = {"text": "Orchid project uses teal."}
+    old = current.post("/memories", json=note).json()
+    assert current.post("/memories", json=note).json() == old
+    other.post("/memories", json={"text":"Orchid belongs to another account"}).raise_for_status()
+    engine = create_engine(url)
+    with Session(engine) as db:
+        user = db.scalar(select(User).where(User.email == USER["email"]))
+        db.add_all(Memory(user_id=user.id, text=f"Tea {i}") for i in range(100))
+        db.commit()
+    engine.dispose()
+    notes = current.get("/workspace").json()["memories"]
+    assert old not in notes
+    assert current.get("/memories", params={"before":notes[-1]["id"]}).json() == [old]
+    assert current.post("/memories/recall", json={"topic":"Orchid"}).json() == [old]
+    assert current.post("/memories/recall", json={"topic":"other"}).json() == []
+    assert current.post("/memories/recall", json={"topic":"x"*201}).status_code == 422
+    assert not calls and current.get("/conversations").json() == []
+    q = {"message":"What is the Orchid color?"}
+    current.post("/intelligence/ask", json=q).raise_for_status()
+    assert calls[-1] == []
+    q["include_saved_memory"] = True
+    current.post("/intelligence/ask", json={**q, "spoken":True}).raise_for_status()
+    convo = current.post("/conversations").json()["id"]
+    current.post(f"/conversations/{convo}/turns", json=q).raise_for_status()
+    assert calls[1:] == [[note["text"]], [note["text"]]]
+    assert other.delete(f"/memories/{old['id']}").status_code == 404
+    current.delete(f"/memories/{old['id']}").raise_for_status()
+    assert current.post("/memories/recall", json={"topic":"Orchid"}).json() == []
+    current.post("/intelligence/ask", json=q).raise_for_status()
+    assert len(calls[-1]) == 10 and all(item.startswith("Tea ") for item in calls[-1])
+    current.post("/auth/logout").raise_for_status()
+    assert current.post("/memories/recall", json={}).status_code == 401
+
+
+def test_stale_tab_cannot_read_or_write_using_another_sessions_cookie(accounts):
+    current, other, _ = accounts
+    headers = {"X-Dave-Workspace":current.get("/workspace").json()["workspace_id"]}
+    assert current.post("/memories/recall", json={}, headers=headers).status_code == 200
+    assert other.post("/memories/recall", json={}, headers=headers).status_code == 409
+    assert other.post("/memories", json={"text":"Previous tab"}, headers=headers).status_code == 409
+    assert not other.get("/workspace").json()["memories"]
+
+
 def test_export_is_complete_and_excludes_other_accounts_and_credentials(accounts):
     current, other, url = accounts
     for client, key in [(current, "first"), (other, "second")]:

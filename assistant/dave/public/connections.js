@@ -1,7 +1,8 @@
-import { liveLimitMessage, startVoiceSample } from './voice-sample.js';
+import { liveLimitMessage, needsCredits, startVoiceSample } from './voice-sample.js';
 import { clockReply, command, listReply, normalizeSpeech, reminderDialogue, speechSegments, spokenText, voiceContext } from './voice-dialogue.js';
 import { microphoneCheck } from './sound-check.js';
 import { devicePreferences } from './preferences.js';
+import { memoryIntent, recalledText } from './memory.js';
 
 export function setupConnections(api, run, submit, preferences=devicePreferences()) {
   const el = (id) => document.getElementById(id);
@@ -75,18 +76,61 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     if (action) await action();
   });
   let useBrowser=false, aiReady=false, style='male';
+  let textConfigured=false, liveConfigured=false;
+  function applyMode(changed=true){
+    if(changed){
+      if(call)stopVoice();
+      stopPreview();
+      el('call-status').textContent='';
+    }
+    const basic=preferences.get().toolsOnly===true;
+    el('prompt').placeholder=basic?'Try a calculation or add a task…':'Ask Dave anything…';
+    aiReady=textConfigured && !basic;
+    useBrowser=basic || !liveConfigured;
+    el('voice-route-row').hidden=el('live-sample-row').hidden=useBrowser;
+    if(useBrowser){
+      stopLiveSample?.();
+      el('live-recovery').hidden=true;
+    }
+    configureLookup();
+    updateRoute();
+    if(basic){
+      el('app-model').textContent='Basic tools · Browser voice · OpenAI off';
+      el('voice-scope').textContent='Basic tools are on. Browser speech may be processed by your browser provider. Change this in Settings → Apps.';
+    }
+  }
   const route=el('voice-route');
   const switchBrowser=el('switch-browser');
+  let offerBasic=false;
+  function chooseBasic(){
+    const toggle=el('setting-toolsOnly');
+    toggle.checked=true;
+    toggle.dispatchEvent(new Event('input',{bubbles:true}));
+    el('call-status').textContent='Basic tools on. Your browser may process speech when you start a call.';
+    updateVoiceButton();
+  }
+  el('live-basic').onclick=()=>{
+    chooseBasic();
+    el('preview-voice').focus?.();
+  };
   switchBrowser.onclick=()=>{
+    if(offerBasic){
+      chooseBasic();
+      el('voice-call').focus?.();
+      return;
+    }
     route.value='browser';
     route.onchange();
     updateVoiceButton();
     el('voice-call').focus?.();
   };
   function offerVoiceChoice(message, available=true){
-    const offer=available && !!(window.SpeechRecognition||window.webkitSpeechRecognition);
+    offerBasic=needsCredits(message);
+    const speech=!!(window.SpeechRecognition||window.webkitSpeechRecognition);
+    const offer=available && (offerBasic || speech);
     switchBrowser.hidden=!offer;
-    el('call-status').textContent=message+(offer?' Your browser can process speech for basic requests.':'');
+    switchBrowser.textContent=offerBasic?'Use basic tools only':'Use browser voice';
+    el('call-status').textContent=message+(offer && speech?' Your browser can process speech for basic requests.':'');
   }
   function updateRoute(){
     switchBrowser.hidden=true;
@@ -176,19 +220,17 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     const version=++statusVersion;
     const s = await api('/integrations/status');
     if(version!==statusVersion)return;
-    aiReady=!!s.available.ai;
-    configureLookup();
-    useBrowser=!s.available.voice || !s.email_verified;
-    el('voice-route-row').hidden=useBrowser;
-    el('live-sample-row').hidden=useBrowser;
-    if(useBrowser)stopLiveSample?.();
+    textConfigured=!!s.available.ai;
+    liveConfigured=!!s.available.voice && !!s.email_verified;
+    applyMode(false);
     el('app-google').textContent=s.google_connected?'Connected':s.available.google?'Not connected':'Unavailable on this server';
     el('security-email').textContent=s.email_verified?'Verified':'Not verified';
     el('security-phone').textContent=el('app-mobile').textContent=s.phone_verified?'Verified':s.phone_verification_pending?'Code pending':'Not verified';
     el('app-line').textContent=s.reception.ready?
       'Calls '+(s.reception.calls?'on':'off')+' · WhatsApp '+(s.reception.whatsapp?'on':'off'):'No active line';
-    updateRoute();
-    if(!call && useBrowser && !el('call-status').textContent) el('call-status').textContent='Browser voice · Dave listens after each reply. Your browser provider may process speech.';
+    if(!call && useBrowser && !el('call-status').textContent) el('call-status').textContent=preferences.get().toolsOnly
+      ? 'Basic tools · Your browser may process speech.'
+      : 'Browser voice · Dave listens after each reply. Your browser provider may process speech.';
     el('connection-status').textContent = `Email ${s.email_verified ? 'verified' : 'not verified'} · Mobile ${s.phone_verified ? 'verified' : 'not verified'} · Google ${s.google_connected ? 'connected' : 'not connected'}. Available: ${Object.entries(s.available).filter(([,v]) => v).map(([k]) => k).join(', ') || 'No external providers connected yet'}.`;
     el('google-tools').hidden = !s.google_connected;
     el('connect-google').hidden = s.google_connected || !s.email_verified || !s.available.google;
@@ -202,15 +244,29 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     el('phone-status').textContent = s.phone_verified ? 'Verified · ' + s.phone :
       !s.available.otp ? 'SMS verification needs a Twilio Verify connection.' :
       !s.email_verified ? 'Verify your email first.' : 'Enter your mobile number to receive a verification code.';
-    el('phone-start').hidden = el('phone-verify').hidden = !s.email_verified || !s.available.otp;
+    const canVerify = s.email_verified && s.available.otp;
+    const complete = s.phone_verified && !s.phone_verification_pending;
+    el('change-phone').hidden = !canVerify || !complete;
+    el('phone-start').hidden = !canVerify || complete;
+    el('phone-verify').hidden = !canVerify || !s.phone_verification_pending;
+    if (el('phone-verify').hidden) el('phone-verify').reset();
+    if (complete) el('phone-start').reset();
     const line = s.reception;
-    el('line-status').textContent = line.ready ? 'Assigned line · ' + line.number :
+    el('line-consent').textContent=line.trial
+      ? 'Only your verified phone can test these channels. Dave saves transcribed messages and sends a fixed acknowledgement. OpenAI stays off. Twilio usage may count against trial limits.'
+      : 'Dave takes one spoken message per call and acknowledges incoming WhatsApp texts. Messages are saved here and processed by AI. Only your assigned business line is supported.';
+    el('line-status').textContent = line.trial
+      ? 'Test mode · '+[line.channels.calls && 'Calls '+line.channels.calls,
+          line.channels.whatsapp && 'WhatsApp '+line.channels.whatsapp].filter(Boolean).join(' · ')
+      : line.ready ? 'Assigned line · ' + line.number :
       !s.phone_verified ? 'Connect and verify your phone first.' :
-      'An assigned Twilio line and AI provider are required.';
+      !line.number ? 'Phone verified. A Twilio voice number or WhatsApp sender still needs to be assigned.' :
+      'The assigned line needs a connected Twilio account and AI provider.';
+    if(line.trial)el('app-line').textContent='Test only · '+(line.ready?'Verified sender required':'Twilio connection required');
     for (const key of ['calls','whatsapp']) {
       const field = el('answering').elements[key];
       field.checked = line[key];
-      field.disabled = !line.ready && !line[key];
+      field.disabled = (!line.ready || (line.trial && !line.channels[key])) && !line[key];
     }
     el('answering').querySelector('button').disabled = !line.ready && !line.calls && !line.whatsapp;
     applyNotificationForm(s);
@@ -277,8 +333,32 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     el('notice').textContent = 'Email verified.';
     await load();
   });
-  submit('phone-start', async (data) => { await api('/verify/phone/start','POST',Object.fromEntries(data)); el('notice').textContent = 'SMS verification code sent.'; });
-  submit('phone-verify', async (data) => { await api('/verify/phone/check','POST',Object.fromEntries(data)); el('phone-verify').reset(); await load(); });
+  el('change-phone').onclick = () => {
+    el('change-phone').hidden = true;
+    el('phone-start').hidden = false;
+    el('phone-start').elements.phone.focus();
+  };
+  submit('phone-start', async data => {
+    await api('/verify/phone/start','POST',Object.fromEntries(data));
+    el('phone-verify').reset();
+    el('phone-verify').hidden = false;
+    el('phone-verify').elements.code.focus();
+    el('notice').textContent = 'SMS verification code sent.';
+  });
+  let checkingPhone = false;
+  submit('phone-verify', async data => {
+    if (checkingPhone || el('phone-verify').hidden) return;
+    checkingPhone = true;
+    try {
+      await api('/verify/phone/check','POST',Object.fromEntries(data));
+      el('phone-verify').hidden = true;
+      el('phone-verify').reset();
+      await load();
+      el('notice').textContent = 'Mobile number verified.';
+    } finally {
+      checkingPhone = false;
+    }
+  });
   submit('preferences', async (data) => {
     const values={reminder_channel:data.get('reminder_channel'),email_marketing:data.has('email_marketing'),sms_marketing:data.has('sms_marketing')};
     const account=el('account').textContent;
@@ -486,6 +566,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
   liveButton.onclick=()=>{
     if(stopLiveSample)return stopLiveSample();
     if(useBrowser || el('live-sample-row').hidden)return;
+    el('live-recovery').hidden=true;
     if(call || el('dictate').disabled){
       liveInfo.textContent='End voice chat or dictation before previewing.';
       return;
@@ -509,6 +590,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
         stopLiveSample=null;
         liveButton.textContent='Preview live';
         liveInfo.textContent=message;
+        el('live-recovery').hidden=useBrowser || !needsCredits(message);
       },
     });
   };
@@ -554,7 +636,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
       }
     }catch{saved=false;}
     setVoice();
-    updateRoute();
+    applyMode(false);
     return saved;
   }
   toneSelect=el('voice-tone');
@@ -761,7 +843,13 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
         if(/^(hi|hai|hey|hello)( (?:dave|andria|andrea))?$|^hear me( now)?$/i.test(query))return say('Hi, I can hear you. What would you like to talk about?');
         const clock=clockReply(query);
         if(clock)return say(clock);
-        const action=reminder(query) || command(query);
+        const note=memoryIntent(query,preferences.get().suggestMemory && !words.includes('?'));
+        if(note && 'topic' in note){
+          const rows=await api('/memories/recall','POST',{topic:note.topic},request);
+          if(!request.aborted)return say(recalledText(rows));
+          return;
+        }
+        const action=note || reminder(query) || command(query);
         if(action?.prompt)return say(action.prompt);
         phase('Thinking',true);
         caption.textContent='';
@@ -770,6 +858,13 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
           status.textContent='Thinking…';
           const search=wiki || fields.search.checked, memory=fields.memory.checked;
           const history=context.read(search,memory);
+          if(preferences.get().toolsOnly){
+            const result=await api('/intelligence/ask','POST',{message:words,spoken:true,history,
+              lookup_wikipedia:wiki,tools_only:true},request);
+            if(request.aborted)return;
+            context.remember(words,result.answer);
+            return say(result.answer,result.sources);
+          }
           if(aiReady || search){
             const result=await api('/intelligence/ask','POST',{message:words,spoken:true,history,
               search_web:aiReady && search,lookup_wikipedia:wiki,include_saved_memory:aiReady && memory},request);
@@ -808,12 +903,13 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
         if(action.path){
           stopVoice();
           status.textContent='Waiting for your approval. Nothing has been saved.';
-          review('Save this '+(action.path==='/tasks'?'task':'reminder')+'?', action.label,async()=>{
+          const name=action.path==='/tasks'?'task':action.path==='/memories'?'memory':'reminder';
+          review('Save this '+name+'?', action.label,async()=>{
             status.textContent='';
             await api(action.path,'POST',action.body);
             document.dispatchEvent(new Event('refresh-tools'));
             el('notice').textContent='Saved.';
-          },()=>{status.textContent='Cancelled. Nothing was saved.';},action.path==='/tasks'?'Save task':'Save reminder');
+          },()=>{status.textContent='Cancelled. Nothing was saved.';},'Save '+name);
           return;
         }
         status.textContent='Reading your workspace…';
@@ -823,6 +919,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
       }catch(error){
         if(request.aborted)return;
         if(error.status===502 || error.status===503){
+          if(preferences.get().toolsOnly)return say(error.message);
           const reason=/credits are exhausted|API billing|quota is unavailable/i.test(error.message)
             ? 'OpenAI credits are unavailable.' : 'I couldn’t get an AI reply.';
           return say(reason+' I can still read your tasks, check reminders or do a calculation.');
@@ -886,7 +983,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     el('voice-call').textContent='Cancel call';
     el('call-status').textContent='Connecting voice…';
     try {
-      if(useBrowser || route.value==='browser') return browserVoice(signal);
+      if(preferences.get().toolsOnly || useBrowser || route.value==='browser') return browserVoice(signal);
       const status=await api('/integrations/status','GET',undefined,signal);
       if(signal.aborted) return;
       aiReady=!!status.available.ai;
@@ -1114,10 +1211,14 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     tone='aman';
     route.value='realtime';
     el('voice-route-row').hidden=el('live-sample-row').hidden=true;
+    el('live-recovery').hidden=true;
+    offerBasic=false;
     liveInfo.textContent=el('preview-info').textContent='';
     for(const id of ['security-email','security-phone','app-google','app-mobile','app-line','app-model'])el(id).textContent='';
     el('mic-result').textContent='Six-second input check. No audio is saved or sent.';
+    textConfigured=liveConfigured=false;
     useBrowser=false; aiReady=false; style='male'; stopVoice(); alarmed.clear(); pendingAction=null; pendingCancel=null;
+    el('action-content').textContent='';
     configureLookup();
     el('action-review').close();
     inboxVersion++;
@@ -1144,7 +1245,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
       el('notice').textContent='You have been unsubscribed.';
     });
   }
-  return {load,stop,alarm,loadVoice,leaveVoiceSettings,review,armed:()=>audioContext?.state==="running",
+  return {load,stop,alarm,loadVoice,applyMode,leaveVoiceSettings,review,armed:()=>audioContext?.state==="running",
     refreshDelivery(){stopPreview();setVoice();},
     resetNotifications(){if(notificationValues)applyNotificationForm(notificationValues);}
   };

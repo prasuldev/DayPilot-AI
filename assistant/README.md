@@ -19,7 +19,27 @@ Open http://127.0.0.1:8000 and register a development account. Use the same orig
 
 On the existing DayPilot Render hostname, the mounted server uses `gpt-5.4-mini` for chat and `gpt-realtime-2.1-mini` for Realtime when the operator adds `OPENAI_API_KEY`. Both services are metered. Set the corresponding model variable to override it, or explicitly set it to an empty string to disable that service. Other deployments require explicit model names.
 
-For the real OpenAI Responses adapter, supply `OPENAI_API_KEY` and `DAVE_OPENAI_MODEL` as server environment values. Choose a model that supports Responses web search. Questions can include recent exchanges and explicitly enabled saved memory. Without credentials the endpoint returns a service-unavailable error. Automated tests use provider fixtures.
+For the OpenAI Responses adapter, supply `OPENAI_API_KEY` and `DAVE_OPENAI_MODEL` as server environment values. Choose a model that supports Responses web search. Questions can include recent exchanges and explicitly enabled saved memory. Configured credentials do not guarantee a balance or model access. Automated tests use provider fixtures.
+
+## Basic tools and memory controls
+
+Turn on **Settings → Apps → Basic tools only** to skip OpenAI for chat and browser voice on this device. Dave uses the existing signed-in server for calculations and workspace data. Basic answers stay in the current tab. A typed follow-up can use the preceding calculation. Browser voice can use up to six temporary exchanges. Speech recognition may still use the browser provider. Wikipedia is optional and sends the selected topic to Wikipedia. General reasoning and live web search require a working provider. This setting does not control separate incoming phone or WhatsApp services.
+
+Try “Add a task called Read”, “Remind me to stretch in 15 minutes” or “Remind me to read tomorrow at nine”. For the last example, reply “AM”, then “Review”. Check the proposed time and press the save button. Task and reminder requests in chat and browser voice use the same review step.
+
+Type “Remember that I like early meetings” to prepare an editable note. Browser voice offers a confirmation dialog. Turn on **Settings → Personalization → Suggest memories** for simple statements such as “I prefer morning meetings”. This setting starts off and applies per account on this browser. No note is saved until you approve it. Keep credentials and sensitive information out of messages and notes.
+
+“What do you remember about meetings?” searches the signed-in account and shows up to three matches without asking a language model. **Saved memory** lists recent notes and lets you load older notes and forget individual entries. Forgetting a note does not erase existing chat messages. The separate Memory switch shares up to ten matching notes with AI or uses recent notes when no words match. Ranking uses shared words and recency across up to 500 notes. Realtime starts with the most recent ten notes when enabled.
+
+The worker selects verified email and SMS destinations before applying its batch limit. It checks ownership and consent again before sending. **Reminders** shows the last recorded provider status when refreshed. Provider acceptance does not guarantee delivery. Scheduling still requires the existing worker or an authorized scheduler. Browser alarm sound needs an open page.
+
+## Planning around meetings
+
+Open **Daily plan**, choose one to twelve nonoverlapping windows in the displayed local time zone, and optionally select **Plan around my primary Google Calendar**. Use **Reminders** to connect Google after email verification. The browser rejects skipped local times and uses the earlier occurrence of a repeated time. API clients can specify either occurrence using an explicit offset.
+
+`POST /plans` accepts `use_calendar` as a boolean. It defaults to `false`, so existing requests stay manual. When enabled, Dave uses the signed-in user's existing Google authorization to list recurring instances and ordinary events across the entire range. Only event timing, status, transparency, the calendar time zone and pagination data are requested. The planner skips cancelled and transparent events, reads no Gmail and never writes Google events.
+
+If the full read fails, Dave keeps the previous plan. Retry or explicitly choose **Build without Calendar**. The returned and saved `calendar_checked` flag describes the check at build time. Later calendar edits require a new plan. Older plans without the flag display as unchecked. No schema migration is required.
 
 ## Conversational voice
 
@@ -94,6 +114,14 @@ Create the initial admin by promoting a known account in the database; there is 
 Automated tests use provider doubles only inside tests; production adapters always call real providers or fail clearly. Offline tests do not establish that live OAuth, email, SMS or voice work. A full public launch remains blocked until provider credentials, persistent storage, scheduler uptime and live end-to-end tests are completed. Google may require OAuth app verification for external users. This release remains an invite-only preview, not a completed public SaaS launch.
 
 ## Phone answering and WhatsApp
+
+### Optional single-tester mode
+
+Keep `DAVE_PHONE_LINES` unset for trial use. Once the operator has verified the channel numbers and account permissions, `DAVE_TRIAL_LINES` can hold a private JSON object with a verified `tester` number and either or both of `calls` and `whatsapp` for the assigned inbound destinations. Use full international numbers with a leading plus sign. Never commit this value. Public answering lines take precedence. Leave both mappings unset to disable reception.
+
+After configuring the exact webhook URLs below, the tester must enable each channel in Dave. Only a Twilio-signed request matching the assigned tester, channel and destination is accepted. A destination change requires fresh opt-in. Trial mode saves the inbound message and returns a fixed acknowledgement without calling OpenAI. Twilio can still count these exchanges against trial units. An inbound caller number does not authenticate a user for access to any workspace data.
+
+### Dedicated lines
 
 In the mounted DayPilot service, open **Reminders** to verify email, connect Google, verify a mobile number and opt in to each channel separately. **Settings → Apps** also opens the connection controls.
 

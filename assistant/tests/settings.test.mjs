@@ -26,7 +26,12 @@ test("browser preferences reload per account and tolerate unavailable storage", 
     values.load("two");
     assert.deepEqual(values.get(), normalize());
     values.load("one");
-    assert.deepEqual(values.get(),{speed:82,volume:75,enter:false,locale:"en-IN",motion:true,accent:"teal",size:"large",delivery:"soft"});
+    assert.deepEqual(values.get(),{speed:82,volume:75,enter:false,locale:"en-IN",motion:true,accent:"teal",size:"large",delivery:"soft",toolsOnly:false,suggestMemory:false});
+    values.update({toolsOnly:true,suggestMemory:true});
+    values.load("two");
+    assert.equal(values.get().toolsOnly || values.get().suggestMemory, false);
+    values.load("one");
+    assert.equal(values.get().toolsOnly && values.get().suggestMemory, true);
     values.load(null);
     assert.equal(values.update({speed:76}),false);
     assert.deepEqual(values.get(),normalize());

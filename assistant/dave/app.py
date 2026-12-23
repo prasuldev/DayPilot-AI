@@ -21,7 +21,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import AwareDatetime, BaseModel, EmailStr, Field, StringConstraints
+from pydantic import AwareDatetime, BaseModel, EmailStr, Field, StrictBool, StringConstraints
 from sqlalchemy import create_engine, func, select, delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -30,9 +30,10 @@ from .db import Base, ChatTurn, Conversation, LoginSession, Memory, Personalizat
 from .intelligence import IntelligenceUnavailable, ask_openai
 from .knowledge import LIVE, UNAVAILABLE, calculate, conversation_reply, local_answer, topic_for
 from .personalization import Profile, personalized_question, read_profile
-from .scheduling import allocate
+from .memory import relevant_notes
+from .scheduling import allocate, ordered_windows
 from .recovery import install_recovery
-from .integrations import install, limit
+from .integrations import install, limit, primary_busy
 from .integration_models import Delivery
 
 COOKIE = "dave-session"
@@ -70,10 +71,15 @@ class Window(BaseModel):
 class PlanInput(BaseModel):
     windows: list[Window] = Field(min_length=1, max_length=12)
     break_minutes: int = Field(default=0, ge=0, le=120)
+    use_calendar: StrictBool = False
 
 
 class MemoryInput(BaseModel):
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+
+
+class MemorySearch(BaseModel):
+    topic: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = ""
 
 
 class QuestionInput(BaseModel):
@@ -88,6 +94,7 @@ VoiceText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1
 
 class DirectQuestion(QuestionInput):
     # Browser calls are temporary. Never accept arbitrary model roles or tool output.
+    tools_only: StrictBool = False
     spoken: bool = Field(default=False, strict=True)
     history: list[tuple[VoiceText, VoiceText]] = Field(default_factory=list, max_length=6)
 
@@ -206,6 +213,11 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
         ) if token and len(token) <= 64 else None
         if user is None:
             raise HTTPException(401, "Sign in to access your workspace.")
+        # A different tab may have changed the session cookie since this tab loaded.
+        # This optional UI guard never replaces session validation or row ownership.
+        expected = request.headers.get("X-Dave-Workspace")
+        if expected is not None and expected != str(user.id):
+            raise HTTPException(409, "Your signed-in workspace changed. Refresh Dave before continuing.")
         return user
 
     def owned(model, record_id: int, user: User, db: Session):
@@ -251,12 +263,10 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
                 pass
         return data
 
-    def recent_memories(db, user, enabled):
-        if not enabled:
+    def context_notes(db, user, data):
+        if not data.include_saved_memory:
             return []
-        return list(db.scalars(
-            select(Memory.text).where(Memory.user_id == user.id).order_by(Memory.id.desc()).limit(10)
-        ))
+        return [note.text for note in relevant_notes(db, user.id, data.message)]
 
     @app.get("/preview/config")
     def preview_config():
@@ -344,12 +354,18 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
             return db.scalars(select(model).where(model.user_id == user.id).order_by(model.id.desc()).limit(100))
 
         reminders = list(latest(Reminder))
+        deliveries = {row.key: {"channel": row.channel, "status": row.status} for row in db.execute(
+            select(Delivery.key, Delivery.channel, Delivery.status).where(
+                Delivery.user_id == user.id, Delivery.channel.in_(["email", "sms"]),
+                Delivery.key.in_([f"reminder:{r.id}" for r in reminders]))
+        )} if reminders else {}
         calendar_keys = set(db.scalars(select(Delivery.key).where(
             Delivery.user_id == user.id, Delivery.channel == 'calendar', Delivery.status == 'scheduled',
             Delivery.key.in_([f'calendar:{user.id}:{r.id}' for r in reminders])
         ))) if reminders else set()
         return {
             "email": user.email,
+            "workspace_id": str(user.id),
             "profile": read_profile(db, user),
             "open_count": db.scalar(select(func.count()).select_from(Task).where(
                 Task.user_id == user.id, Task.status == "pending")),
@@ -358,6 +374,7 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
             "tasks": [serialize(t, "title", "minutes", "priority", "deadline", "status") for t in latest(Task)],
             "memories": [serialize(m, "text") for m in latest(Memory)],
             "reminders": [{**serialize(r, "title", "due_at", "acknowledged"),
+                           "delivery": deliveries.get(f"reminder:{r.id}"),
                            "calendar_alert": f"calendar:{user.id}:{r.id}" in calendar_keys} for r in reminders],
             "plans": [{"id": p.id, "created_at": p.created_at, **json.loads(p.content)} for p in latest(Plan)],
         }
@@ -378,20 +395,39 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
         return serialize(task, "status")
 
     @app.post("/plans", status_code=201)
-    def new_plan(data: PlanInput, user: User = Depends(current_user), db: Session = Depends(database)):
-        tasks = list(db.scalars(select(Task).where(Task.user_id == user.id, Task.status == "pending")))
-        windows = [(w.start.astimezone(timezone.utc), w.end.astimezone(timezone.utc)) for w in data.windows]
+    async def new_plan(data: PlanInput, user: User = Depends(current_user), db: Session = Depends(database)):
         try:
-            result = allocate(tasks, windows, data.break_minutes)
+            windows = ordered_windows((w.start.astimezone(timezone.utc), w.end.astimezone(timezone.utc))
+                                      for w in data.windows)
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
+        except OverflowError as error:
+            raise HTTPException(422, "Choose dates within the supported range.") from error
+        busy = await primary_busy(db, user, windows[0][0], windows[-1][1]) if data.use_calendar else ()
+        tasks = list(db.scalars(select(Task).where(Task.user_id == user.id, Task.status == "pending")))
+        result = allocate(tasks, windows, data.break_minutes, busy)
+        result["calendar_checked"] = data.use_calendar
         plan = Plan(user_id=user.id, content=json.dumps(result), created_at=utc(datetime.now(timezone.utc)))
         db.add(plan)
         db.commit()
         return {"id": plan.id, "created_at": plan.created_at, **result}
 
+    @app.get("/memories")
+    def older_memories(before: int, user: User = Depends(current_user), db: Session = Depends(database)):
+        notes = db.scalars(select(Memory).where(Memory.user_id == user.id, Memory.id < before)
+                           .order_by(Memory.id.desc()).limit(100))
+        return [serialize(note, "text") for note in notes]
+
+    @app.post("/memories/recall")
+    def recall(data: MemorySearch, user: User = Depends(current_user), db: Session = Depends(database)):
+        limit(db, user.id, "recall", 120)
+        return [serialize(note, "text") for note in relevant_notes(db, user.id, data.topic, recall=True)]
+
     @app.post("/memories", status_code=201)
     def add_memory(data: MemoryInput, user: User = Depends(current_user), db: Session = Depends(database)):
+        old = db.scalar(select(Memory).where(Memory.user_id == user.id, Memory.text == data.text))
+        if old:
+            return serialize(old, "text")
         record = Memory(user_id=user.id, text=data.text)
         db.add(record)
         db.commit()
@@ -426,18 +462,21 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
 
     @app.post("/intelligence/ask")
     async def ask(data: DirectQuestion, user: User = Depends(current_user), db: Session = Depends(database)):
-        if data.history and (not data.spoken or sum(len(q) + len(a) for q, a in data.history) > 8000):
-            raise HTTPException(422, "Invalid or oversized temporary voice history.")
+        if data.history and (not (data.spoken or data.tools_only)
+                             or sum(len(q) + len(a) for q, a in data.history) > 8000):
+            raise HTTPException(422, "Invalid or oversized temporary history.")
         limit(db, user.id, "ai", 60)
         api_key, model = model_config()
         if result := quick_reply(data, data.history):
             return result
-        if data.lookup_wikipedia or not (api_key and model):
+        if data.tools_only and data.search_web:
+            raise HTTPException(422, "Web search requires cloud AI. Choose Wikipedia for a public topic.")
+        if data.tools_only or data.lookup_wikipedia or not (api_key and model):
             try:
                 return await local_answer(data, data.history)
             except IntelligenceUnavailable as error:
                 raise HTTPException(503, str(error)) from error
-        memory = recent_memories(db, user, data.include_saved_memory)
+        memory = context_notes(db, user, data)
         try:
             question = personalized_question(db, user, data.message, spoken=data.spoken)
             return await ask_openai(question, memory=memory, search_web=data.search_web,
@@ -500,7 +539,7 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
         api_key, model = model_config()
         quick = quick_reply(data, history)
         cloud = api_key and model and not data.lookup_wikipedia and not quick
-        memory = recent_memories(db, user, bool(cloud) and data.include_saved_memory)
+        memory = context_notes(db, user, data) if cloud else []
         turn = ChatTurn(conversation_id=conversation.id, prompt=data.message)
         if not conversation.title:
             conversation.title = " ".join(data.message.split())[:95]

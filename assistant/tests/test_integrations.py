@@ -1,7 +1,7 @@
 import json
 from urllib.parse import urlparse, parse_qs
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from cryptography.fernet import Fernet
 from sqlalchemy import create_engine, select
@@ -10,7 +10,7 @@ from dave.app import create_app
 from dave import providers
 from dave.integration_models import Preferences, Challenge, GoogleConnection, Delivery
 from dave.integrations import preferences, limit
-from dave.db import User
+from dave.db import Reminder, User
 
 ORIGIN = 'http://localhost:8000'
 HEADERS = {'Origin': ORIGIN}
@@ -61,11 +61,15 @@ def test_mobile_requires_provider_approval(env, monkeypatch):
         calls.append((phone,code))
         return {'status':'approved' if code=='123456' else 'pending'}
     monkeypatch.setattr(providers,'verify_phone',verify)
+    assert not client.get('/integrations/status').json()['phone_verification_pending']
     assert client.post('/verify/phone/start',headers=HEADERS,json={'phone':'+971501234567'}).status_code == 200
+    assert client.get('/integrations/status').json()['phone_verification_pending']
     assert client.post('/verify/phone/check',headers=HEADERS,json={'code':'111111'}).status_code == 400
+    assert client.get('/integrations/status').json()['phone_verification_pending']
     assert not client.get('/integrations/status').json()['phone_verified']
     assert client.post('/verify/phone/check',headers=HEADERS,json={'code':'123456'}).status_code == 200
     assert client.get('/integrations/status').json()['phone_verified']
+    assert not client.get('/integrations/status').json()['phone_verification_pending']
     assert calls[-1] == ('+971501234567','123456')
 
 
@@ -92,6 +96,60 @@ def test_google_oauth_binding_encryption_and_replay(env,monkeypatch):
     client.post('/auth/register',headers=HEADERS,json={'email':'two@example.org','password':'another strong password'})
     assert not client.get('/integrations/status').json()['google_connected']
     assert client.get('/integrations/gmail').status_code==409
+
+
+def test_mounted_google_and_mobile_setup(tmp_path, monkeypatch):
+    """Exercise Dave under the same /dave prefix used by DayPilot on Render."""
+    for name in ('GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'DAVE_ENCRYPTION_KEY',
+                 'TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_VERIFY_SERVICE_SID'):
+        monkeypatch.delenv(name, raising=False)
+    url = f'sqlite:///{tmp_path / "mounted.sqlite"}'
+    root = FastAPI()
+    app = create_app(url, origin=ORIGIN, mount_path='/dave')
+    root.mount('/dave', app)
+    root.router.lifespan_context = app.router.lifespan_context
+    with TestClient(root, base_url=ORIGIN) as client:
+        user = {'email': 'one@example.org', 'password': 'a very strong test password'}
+        client.post('/dave/auth/register', headers=HEADERS, json=user).raise_for_status()
+        engine = create_engine(url)
+        try:
+            mark_verified(engine)
+        finally:
+            engine.dispose()
+        status = client.get('/dave/integrations/status').json()
+        assert status['email_verified']
+        assert not status['available']['google'] and not status['available']['otp']
+        assert client.post('/dave/integrations/google/connect', headers=HEADERS).status_code == 503
+        assert client.post('/dave/verify/phone/start', headers=HEADERS,
+                           json={'phone': '+12025550123'}).status_code == 503
+
+        monkeypatch.setenv('GOOGLE_CLIENT_ID', 'example-client')
+        monkeypatch.setenv('GOOGLE_CLIENT_SECRET', 'example-secret')
+        monkeypatch.setenv('DAVE_ENCRYPTION_KEY', Fernet.generate_key().decode())
+        auth = client.post('/dave/integrations/google/connect', headers=HEADERS).json()
+        params = parse_qs(urlparse(auth['url']).query)
+        callback = '/dave/integrations/google/callback'
+        assert params['redirect_uri'] == [ORIGIN + callback]
+        assert 'example-secret' not in auth['url']
+
+        async def provider(method, endpoint, **kwargs):
+            if endpoint == 'https://oauth2.googleapis.com/token':
+                assert method == 'POST' and kwargs['data']['redirect_uri'] == ORIGIN + callback
+                return {'access_token': 'access', 'refresh_token': 'refresh',
+                        'expires_in': 3600, 'scope': params['scope'][0]}
+            assert method == 'GET' and kwargs['headers']['Authorization'] == 'Bearer access'
+            if endpoint == 'https://www.googleapis.com/gmail/v1/users/me/messages':
+                return {'messages': []}
+            assert endpoint == 'https://www.googleapis.com/calendar/v3/calendars/primary/events'
+            return {'items': []}
+
+        monkeypatch.setattr(providers, 'request', provider)
+        redirect = client.get(callback, params={'state': params['state'][0], 'code': 'test'},
+                              follow_redirects=False)
+        assert redirect.status_code == 303 and redirect.headers['location'] == '/dave/?google=connected'
+        assert client.get('/dave/integrations/status').json()['google_connected']
+        assert client.get('/dave/integrations/gmail').json() == []
+        assert client.get('/dave/integrations/calendar').json() == []
 
 
 def test_campaign_permissions_consent_and_duplicate_prevention(env,monkeypatch):
@@ -141,6 +199,64 @@ def test_provider_failure_never_reports_success(env,monkeypatch):
     assert result.json()=={'accepted':0,'failed':1,'skipped':0}
     with Session(engine) as db:
         assert db.scalar(select(Delivery)).status=='failed_or_unknown'
+    row = client.get('/workspace').json()['reminders'][0]
+    assert row['delivery'] == {'channel': 'email', 'status': 'failed_or_unknown'}
+
+
+def test_reminder_batch_can_move_past_old_browser_and_processed_items(env, monkeypatch):
+    client, engine = env
+    mark_verified(engine)
+    client.put('/preferences', headers=HEADERS, json={'reminder_channel': 'email'}).raise_for_status()
+    with Session(engine) as db:
+        user = db.scalar(select(User))
+        other = User(email='other@example.org', password_hash='unused')
+        db.add(other)
+        db.flush()
+        preferences(db, other)
+        def old(owner):
+            return Reminder(user_id=owner.id, title='old', due_at='2020-01-01T00:00:00.000000+00:00')
+        db.add_all(old(other) for _ in range(501))
+        sent = [old(user) for _ in range(501)]
+        db.add_all(sent)
+        db.flush()
+        db.add_all(Delivery(key=f'reminder:{r.id}', user_id=user.id, channel='email', status='accepted',
+                            subject='old', body='old', created_at=1) for r in sent)
+        db.commit()
+    new = client.post('/reminders', headers=HEADERS,
+                      json={'title': 'Next', 'due_at': '2021-01-01T00:00:00Z'}).json()
+    calls = []
+    async def send(*args):
+        calls.append(args)
+        return 'private-provider-reference'
+    monkeypatch.setattr(providers, 'email', send)
+    headers = {'Authorization': 'Bearer ' + 's' * 40}
+    assert client.post('/internal/notifications/run', headers=headers).json()['accepted'] == 1
+    assert client.post('/internal/notifications/run', headers=headers).json()['accepted'] == 0
+    assert len(calls) == 1 and calls[0][2] == 'Next'
+    row = client.get('/workspace').json()['reminders'][0]
+    assert row['id'] == new['id'] and row['delivery'] == {'channel': 'email', 'status': 'accepted'}
+    assert 'private-provider-reference' not in str(row)
+
+
+def test_queued_reminder_rechecks_owner_and_current_channel(env, monkeypatch):
+    client, engine = env
+    mark_verified(engine)
+    client.put('/preferences', headers=HEADERS, json={'reminder_channel': 'email'}).raise_for_status()
+    with Session(engine) as db:
+        user = db.scalar(select(User))
+        other = User(email='another@example.org', password_hash='unused')
+        db.add(other)
+        db.flush()
+        item = Reminder(user_id=other.id, title='private', due_at='2020-01-01T00:00:00Z')
+        db.add(item)
+        db.flush()
+        db.add(Delivery(key=f'reminder:{item.id}', user_id=user.id, channel='email',
+                        subject='old', body='private', created_at=1))
+        db.commit()
+    async def forbidden(*args):
+        raise AssertionError('Wrong account contacted')
+    monkeypatch.setattr(providers, 'email', forbidden)
+    assert client.post('/internal/notifications/run', headers={'Authorization': 'Bearer ' + 's'*40}).json()['skipped'] == 1
 
 
 def test_persistent_quota_and_csrf(env):
@@ -234,6 +350,72 @@ def test_invalid_calendar_range_rejected_before_provider(env):
     client,engine=env
     mark_verified(engine)
     assert client.post('/integrations/calendar',headers=HEADERS,json={'title':'Invalid','start':'2030-01-02T12:00:00Z','end':'2030-01-02T11:00:00Z'}).status_code==422
+
+
+def test_trial_reception_requires_one_approved_tester_and_no_ai(env, monkeypatch):
+    import base64, hmac
+    from dave import reception
+    client, engine = env
+    mark_verified(engine)
+    phone, voice, chat = '+12025550111', '+12025550112', '+12025550113'
+    routes = dict(tester=phone, calls=voice, whatsapp=chat)
+    monkeypatch.delenv('DAVE_PHONE_LINES', raising=False)
+    monkeypatch.delenv('OPENAI_API_KEY', raising=False)
+    monkeypatch.setenv('DAVE_TRIAL_LINES', json.dumps(routes))
+    async def forbidden(*args):
+        raise AssertionError('Trial data must stay out of the AI provider')
+    monkeypatch.setattr(reception, 'reply', forbidden)
+    def state():
+        return client.get('/integrations/status').json()['reception']
+    def save(calls=True, whatsapp=True):
+        return client.put('/reception', headers=HEADERS, json=dict(calls=calls, whatsapp=whatsapp))
+    def send(channel, sender, destination, **fields):
+        path = '/hooks/twilio/' + channel
+        prefix = 'whatsapp:' if channel == 'whatsapp' else ''
+        body = {'From':prefix+sender, 'To':prefix+destination, 'AccountSid':'test-provider-credential', **fields}
+        signed = ORIGIN + path + ''.join(k+v for k,v in sorted(body.items()))
+        signature = base64.b64encode(hmac.digest(b'test-provider-credential', signed.encode(), 'sha1')).decode()
+        return client.post(path, data=body, headers={'X-Twilio-Signature':signature}).text
+    assert save().status_code == 403
+    assert voice not in str(state())
+    with Session(engine) as db:
+        prefs = db.scalar(select(Preferences))
+        prefs.phone, prefs.phone_verified = phone, True
+        db.commit()
+    assert state()['channels'] == dict(calls=voice, whatsapp=chat)
+    assert 'Reject' in send('calls', phone, voice, CallSid='C0')
+    save().raise_for_status()
+    assert 'Reject' in send('calls', '+12025550114', voice, CallSid='C1')
+    assert 'Reject' in send('calls', phone, chat, CallSid='C2')
+    assert 'Gather' in send('calls', phone, voice, CallSid='C3')
+    assert 'saved' in send('calls', phone, voice, CallSid='C3', SpeechResult='hello')
+    message = dict(MessageSid='M1', Body='test')
+    assert '<Message>' not in send('whatsapp', '+12025550114', chat, **message)
+    assert '<Message>' not in send('whatsapp', phone, voice, **message)
+    assert 'saved' in send('whatsapp', phone, chat, **message)
+    assert '<Message>' not in send('whatsapp', phone, chat, **message)
+    assert len(client.get('/reception').json()) == 2
+    monkeypatch.setenv('DAVE_TRIAL_LINES', json.dumps(dict(tester=phone, calls=voice)))
+    assert not state()['calls'] and 'Reject' in send('calls', phone, voice, CallSid='C4')
+    assert save().status_code == 403
+    save(whatsapp=False).raise_for_status()
+    assert 'Gather' in send('calls', phone, voice, CallSid='C5')
+    save(False, False).raise_for_status()
+    assert 'Reject' in send('calls', phone, voice, CallSid='C6')
+
+
+def test_trial_routes_fail_closed_on_invalid_or_production_mappings(monkeypatch):
+    from dave.reception import trial_lines
+    monkeypatch.delenv('DAVE_PHONE_LINES', raising=False)
+    phone = '+12025550111'
+    for invalid in ['{}','bad','null','[]',json.dumps({'tester':phone,'calls':phone}),
+                    json.dumps({'tester':phone,'whatsapp':'not a number'}),
+                    json.dumps({'tester':phone,'unapproved':'+12025550112'})]:
+        monkeypatch.setenv('DAVE_TRIAL_LINES', invalid)
+        assert trial_lines() == {}
+    monkeypatch.setenv('DAVE_TRIAL_LINES',json.dumps({'tester':phone,'calls':'+12025550112'}))
+    monkeypatch.setenv('DAVE_PHONE_LINES',json.dumps({phone:'+12025550113'}))
+    assert trial_lines() == {}
 
 
 def test_reception_signed_opt_in_and_isolation(env,monkeypatch):

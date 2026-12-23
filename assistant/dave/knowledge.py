@@ -199,4 +199,7 @@ async def local_answer(data, history):
         raise IntelligenceUnavailable("I can’t verify live information here. Check a current source.")
     if data.lookup_wikipedia:
         return await wikipedia(data.message, getattr(data, "spoken", False))
+    if getattr(data, "tools_only", False):
+        raise IntelligenceUnavailable("Basic tools mode is on. Try a calculation, a task, a reminder "
+                                      "or select Wikipedia for one public topic.")
     raise IntelligenceUnavailable(UNAVAILABLE)

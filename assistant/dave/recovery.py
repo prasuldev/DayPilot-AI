@@ -1,4 +1,6 @@
 """Email password recovery. Keep raw tokens out of storage and request URLs."""
+import asyncio
+import httpx
 import hashlib
 import logging
 import secrets
@@ -38,14 +40,29 @@ def install_recovery(app, engine, database, base_url, passwords, throttle):
             key = f'reset:{user.id}'
             db.merge(Challenge(key=key, value=digest(token), expires=int(time.time()) + 900))
             db.commit()
-        try:
+        delivery_key = 'reset-' + secrets.token_hex(16)
+        async def send():
             await providers.email(address, 'Reset your Dave password',
                 f'Use this link within 15 minutes to choose a new password.\n\n'
                 f'{base_url}/#reset={token}\n\n'
                 'If you did not request this, you can ignore this email.',
-                'reset-' + secrets.token_hex(16))
-        except (HTTPException, KeyError):
-            logging.getLogger(__name__).warning('Password recovery email delivery failed')
+                delivery_key)
+
+        for attempt in range(2):
+            try:
+                await send()
+                return
+            except (HTTPException, KeyError) as error:
+                cause = error.__cause__
+                status = cause.response.status_code if isinstance(cause, httpx.HTTPStatusError) else None
+                transient = isinstance(cause, httpx.TransportError) or (status or 0) >= 500
+                if transient and attempt == 0:
+                    await asyncio.sleep(1)
+                    continue
+                logging.getLogger(__name__).warning(
+                    'Password recovery email delivery failed (status=%s)', status or 'unknown')
+                return
+
 
     @app.post('/auth/forgot-password', status_code=202)
     def forgot(data: Address, tasks: BackgroundTasks, db: Session = Depends(database)):

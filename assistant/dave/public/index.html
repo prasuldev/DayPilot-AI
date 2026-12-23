@@ -137,21 +137,40 @@
       <section>
         <h2>Daily plan</h2>
         <form id="plan">
-          <label>Available from <input name="start" type="datetime-local" required></label>
-          <label>Available until <input name="end" type="datetime-local" required></label>
-          <label>Break in minutes <input name="break" type="number" min="0" max="120" value="0" required></label>
-          <button>Build plan</button>
+          <div id="plan-zone"></div>
+          <div id="plan-windows">
+            <div class="plan-window">
+              <label>Available from <input name="start" type="datetime-local" required></label>
+              <label>Available until <input name="end" type="datetime-local" required></label>
+              <label>Break in minutes <input name="break" type="number" min="0" max="120" value="0" required></label>
+            </div>
+          </div>
+          <button type="button" class="subtle" id="add-window">+ Add time window</button>
+          <label class="plan-calendar">
+            <input type="checkbox" name="use_calendar">
+            <span>Plan around my primary Google Calendar
+              <small>Checks busy times when you build a plan. Your events stay unchanged.</small>
+            </span>
+          </label>
+          <div class="plan-actions">
+            <button type="submit" id="build-plan">Build plan</button>
+            <button type="button" class="subtle" id="manual-plan" hidden>Build without Calendar</button>
+          </div>
+          <div id="plan-error" role="alert"></div>
         </form>
+        <p id="plan-source" role="status"></p>
         <ol id="slots"></ol>
         <p id="unscheduled"></p>
       </section>
       <section>
         <h2>Saved memory</h2>
         <form id="memory">
+          <small id="memory-hint">Review the note before saving. Leave out private credentials.</small>
           <label>What should Dave remember? <textarea name="text" maxlength="2000" required></textarea></label>
-          <button>Save memory</button>
+          <div class="actions"><button>Save memory</button><button type="reset" class="subtle">Discard</button></div>
         </form>
         <ul id="memories"></ul>
+        <button id="older-memories" class="subtle" type="button" hidden>Show older notes</button>
       </section>
       <section>
         <h2>Reminders</h2>
@@ -182,13 +201,14 @@
         </div>
         </details>
         <details><summary>Connect your phone</summary>
-        <p id="phone-status"></p>
-        <form id="phone-start"><label>Mobile number with country code <input name="phone" type="tel" placeholder="+971…" required></label><button>Send SMS code</button></form>
-        <form id="phone-verify"><label>SMS code <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label><button>Verify mobile</button></form>
+        <p id="phone-status" role="status"></p>
+        <button id="change-phone" type="button" hidden>Change mobile number</button>
+        <form id="phone-start" hidden><label>Mobile number with country code <input name="phone" type="tel" placeholder="+971…" required></label><button>Send SMS code</button></form>
+        <form id="phone-verify" hidden><label>SMS code <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label><button>Verify mobile</button></form>
         </details>
         <details><summary>Calls &amp; WhatsApp</summary>
           <p id="line-status" role="status"></p>
-          <p>Dave takes one spoken message per call and acknowledges incoming WhatsApp texts. Messages are saved here and processed by AI. Only your assigned business line is supported.</p>
+          <p id="line-consent">Dave takes one spoken message per call and acknowledges incoming WhatsApp texts. Messages are saved here and processed by AI. Only your assigned business line is supported.</p>
           <form id="answering">
             <label><input type="checkbox" name="calls"> Answer calls with Dave</label>
             <label><input type="checkbox" name="whatsapp"> Reply to WhatsApp messages</label>
@@ -318,6 +338,7 @@
               <small class="settings-note">Saved to your account. When enabled, your instructions go to the AI provider with chat and browser voice questions. Leave out secrets.</small>
               <button type="submit">Save personalization</button>
             </form>
+            <label class="setting-row"><span>Suggest memories<small>Offer to save simple preferences and goals on this device. Review each note first. You can always say “Remember that…” in browser voice or type it in chat.</small></span><input type="checkbox" role="switch" id="setting-suggestMemory"></label>
             <div class="setting-row"><span>Saved memory<small>Review what Dave remembers or forget a note.</small></span><button class="subtle" data-manage="memory">Manage</button></div>
           </section>
           <section id="settings-voice" hidden aria-label="Voice">
@@ -337,6 +358,10 @@
               <span>Live call voice<small>Metered OpenAI sample · No microphone or memory</small><small id="live-info" role="status"></small></span>
               <button id="live-sample" type="button" class="subtle">Preview live</button>
               <audio id="live-audio" hidden></audio>
+            </div>
+            <div class="setting-row" id="live-recovery" hidden>
+              <span>Continue without OpenAI<small>Use browser speech, tasks, calculations and optional Wikipedia. No microphone will start. Change this in Apps.</small></span>
+              <button id="live-basic" type="button" class="subtle">Use basic tools</button>
             </div>
             <label class="setting-row"><span>Delivery</span><select id="setting-delivery"><option value="soft">Soft</option><option value="natural">Natural</option><option value="bright">Bright</option></select></label>
             <label class="setting-row"><span>Browser voice</span><select id="dave-voice"><option value="male">Dave</option><option value="female">Andria</option></select></label>
@@ -362,10 +387,11 @@
             <div class="setting-row"><span>Mobile verification<small id="app-mobile">Checking connection…</small></span><button class="subtle" data-manage="phone-status">Manage</button></div>
             <div class="setting-row"><span>Calls &amp; WhatsApp<small id="app-line">Checking connection…</small></span><button class="subtle" data-manage="line-status">Manage</button></div>
             <div class="setting-row"><span>AI assistant<small id="app-model">Checking connection…</small></span></div>
+            <label class="setting-row"><span>Basic tools only<small>Skip OpenAI for chat and voice on this device. Keep calculations, tasks, reminders, saved notes and optional Wikipedia. Your browser may process speech. Basic replies are temporary.</small></span><input type="checkbox" role="switch" id="setting-toolsOnly"></label>
             <small class="settings-note">Opening these controls does not connect an account or send a message.</small>
           </section>
           <section id="settings-data" hidden aria-label="Data controls">
-            <label class="setting-row"><span>Include saved memory<small>Use up to ten recent notes in this chat session. This also updates the Memory switch in the composer.</small></span><input type="checkbox" role="switch" id="setting-memory"></label>
+            <label class="setting-row"><span>Include saved memory<small>Share up to ten matching or recent notes with AI. Realtime uses recent notes. You can also explicitly ask Dave to show your notes.</small></span><input type="checkbox" role="switch" id="setting-memory"></label>
             <div class="setting-row"><span>Saved memory<small>View or forget individual notes.</small></span><button class="subtle" data-manage="memory">Manage</button></div>
             <div class="setting-row"><span>Chat history<small>Find a conversation to rename or delete.</small></span><button class="subtle" id="find-chat">Search chats</button></div>
             <div class="setting-row"><span>Export workspace<small>Download a private JSON file with your chats, profile, tasks, plans, reminders and saved memory.</small></span><button class="subtle" id="export-data">Export data</button></div>

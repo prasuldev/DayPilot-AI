@@ -207,9 +207,24 @@ kbd{margin-left:auto;font-weight:500;font-family:inherit;font-size:.72rem;backgr
 #tools-dialog section>form,.connections,#admin>dl{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:clamp(17px,2vw,27px);box-shadow:var(--shade)}
 #task,#plan,#reminder{display:grid;align-items:end;gap:13px}
 #task{grid-template-columns:minmax(0,2fr) 102px 130px auto}
-#plan{grid-template-columns:repeat(2,minmax(0,1fr)) 132px}
+#plan{grid-template-columns:minmax(0,1fr)}
+#plan-windows,.plan-window{display:grid;gap:13px;min-width:0}
+.plan-window{grid-template-columns:repeat(2,minmax(0,1fr)) 138px;align-items:end}
+.plan-window+.plan-window,.plan-calendar{border-top:1px solid var(--line);padding-top:16px}
+.plan-calendar{margin-block:4px;cursor:pointer}
+.plan-calendar span{font-weight:600;line-height:1.5}
+.plan-calendar small,#plan-zone,#plan-source{display:block;color:var(--muted);font-size:.88rem;font-weight:400;line-height:1.5}
+.plan-actions{display:flex;gap:10px;flex-wrap:wrap}
+#plan-error{font-size:.92rem;line-height:1.5;color:var(--body);border-left:3px solid var(--primary);padding-left:12px}
+#plan-error:empty,#plan-source:empty{display:none}
+#plan-source{margin:21px 8px 0}
+#plan-source:not(:empty)+#slots{margin-top:3px}
 #reminder{grid-template-columns:1fr minmax(215px,.9fr) auto}
 #tools-dialog form button{min-height:46px}
+#memory{display:grid;gap:14px}
+#memory-hint{color:var(--muted);line-height:1.5}
+#memory textarea{min-height:110px}
+#older-memories{margin-top:16px}
 .grid section>ul,#slots,.connections ul,#admin ul{list-style:none;padding:0}
 .grid section>ul,#slots{margin-top:22px}
 .grid section>ul>li,#slots li,.connections li,#admin li{display:flex;justify-content:space-between;align-items:center;padding:15px 8px;border-bottom:1px solid var(--line);gap:16px;overflow-wrap:anywhere}
@@ -220,6 +235,7 @@ kbd{margin-left:auto;font-weight:500;font-family:inherit;font-size:.72rem;backgr
 .grid section>ul:empty::before,#slots:empty::before{display:block;padding:28px;border:1px dashed var(--line);text-align:center;border-radius:14px;color:var(--muted);font-size:.92rem}
 #tasks:empty::before{content:"Your task list is clear."}
 #slots:empty::before{content:"Add a task, then choose a time window for your plan."}
+#slots[data-empty]:empty::before{content:attr(data-empty)}
 #memories:empty::before{content:"No saved memories yet."}
 #calendar-alert-note{font-size:.87rem;line-height:1.55;color:var(--muted);margin:14px 4px}
 #reminders>li{flex-wrap:wrap;gap:10px}
@@ -271,7 +287,7 @@ dialog p,dialog small{font-size:.92rem;color:var(--muted);overflow-wrap:anywhere
 
 @media(max-width:1130px){
   :root{--gutter:30px}
-  #task,#plan,#reminder{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #task,.plan-window,#reminder{grid-template-columns:repeat(2,minmax(0,1fr))}
   #task label:first-child{grid-column:1/-1}
   .day-cards{gap:12px}
   .day-cards button{column-gap:11px;padding:18px 15px}
@@ -333,7 +349,8 @@ dialog p,dialog small{font-size:.92rem;color:var(--muted);overflow-wrap:anywhere
   #agenda-list time{min-width:68px;font-size:.79rem}
   #agenda-more{font-size:.81rem}
   .empty-chat h2{font-size:1.12rem}
-  #task,#plan,#reminder{grid-template-columns:minmax(0,1fr)}
+  #task,.plan-window,#reminder{grid-template-columns:minmax(0,1fr)}
+  .plan-actions button{width:100%}
   .grid section>ul>li,#slots li,.connections li,#admin li{flex-wrap:wrap;gap:9px}
   #tools-heading{font-size:1.65rem}
   .composer{padding:10px;gap:5px;border-radius:18px}
@@ -357,6 +374,11 @@ dialog p,dialog small{font-size:.92rem;color:var(--muted);overflow-wrap:anywhere
   .day-cards button>span{font-size:.73rem}
   .day-banner{background-position:55% 50%}
   .day-banner h1{font-size:1.64rem}
+}
+@media(max-width:360px){
+  .composer-actions{gap:3px}
+  #voice-call::before{display:none}
+  #voice-call{padding:8px}
 }
 @media(prefers-reduced-motion:reduce){button{transition:none!important;transform:none!important}}
 

@@ -1,3 +1,7 @@
+export function needsCredits(message) {
+  return /credits are exhausted|billing is inactive|quota (?:is unavailable|reached)|spending limit|usage limit/i.test(message || "");
+}
+
 // Only return known messages, never a raw provider error.
 export function liveLimitMessage(message) {
   const error = message?.error || message?.response?.status_details?.error;

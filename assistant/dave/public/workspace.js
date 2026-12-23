@@ -3,20 +3,27 @@ import { setupConnections } from "./connections.js";
 import { buildAgenda } from "./overview.js";
 import { setupSettings } from "./settings.js";
 import { devicePreferences } from "./preferences.js";
+import { planSource, setupPlanning, slotTime } from "./planning.js";
 import { readStartup } from "./startup.js";
 
 const byId = (id) => document.getElementById(id);
 const notice = byId("notice");
 let workspaceVersion = 0;
+let workspaceID, savedNotes = [];
 const preferences = devicePreferences();
-const chat = setupChat(api, run, preferences);
 const connections = setupConnections(api, run, submit, preferences);
+const chat = setupChat(api, run, preferences, connections);
 const settings = setupSettings(api, preferences, chat, connections);
+const resetPlanning = setupPlanning(api, submit, load);
 
 async function api(path, method = "GET", data, signal) {
+  const headers = data ? { "Content-Type": "application/json" } : {};
+  if (workspaceID && path !== "/workspace" && !path.startsWith("/auth/")) {
+    headers["X-Dave-Workspace"] = workspaceID;
+  }
   const response = await fetch("." + path, {
     method, signal,
-    headers: data ? { "Content-Type": "application/json" } : undefined,
+    headers,
     body: data ? JSON.stringify(data) : undefined,
   });
   const result = response.status === 204 ? null : await response.json().catch(() => null);
@@ -108,6 +115,26 @@ function localTime(value) {
   return new Date(value).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 }
 
+function showNotes(rows) {
+  savedNotes = rows;
+  items("memories", rows, (memory) => memory.text, {
+    label: () => "Forget",
+    execute: (memory) => api(`/memories/${memory.id}`, "DELETE"),
+  });
+  byId("older-memories").hidden = !rows.length || rows.length % 100 !== 0;
+}
+byId("older-memories").onclick = run(async () => {
+  const button = byId("older-memories"), current = savedNotes;
+  if (!current.length || button.disabled) return;
+  button.disabled = true;
+  try {
+    const rows = await api("/memories?before=" + current.at(-1).id);
+    if (current !== savedNotes) return;
+    showNotes([...current, ...rows]);
+    if (rows.length < 100) button.hidden = true;
+  } finally { button.disabled = false; }
+});
+
 let schedule = [];
 function displayToday() {
   const now = new Date();
@@ -154,6 +181,9 @@ async function load(initialConfig) {
     byId("workspace").hidden = true;
     byId("auth-shell").hidden = false;
     workspaceVersion += 1;
+    workspaceID = undefined;
+    savedNotes = [];
+    resetPlanning();
     chat.reset();
     settings.clear();
     connections.stop();
@@ -172,32 +202,46 @@ async function load(initialConfig) {
     workspaceVersion++;
     chat.reset();
     connections.stop();
+    resetPlanning();
     settings.clear();
   }
   const entering = byId("workspace").hidden || switched;
   byId("auth-shell").hidden = true;
   byId("workspace").hidden = false;
   byId("account").textContent = data.email;
+  workspaceID = data.workspace_id;
   settings.load(data, entering);
   items("tasks", data.tasks, (task) => `${task.minutes} min · ${task.priority} priority · ${task.status}`, {
     label: (task) => task.status === "pending" ? "Complete" : "Reopen",
     execute: (task) => api(`/tasks/${task.id}`, "PATCH", { status: task.status === "pending" ? "completed" : "pending" }),
   });
-  items("memories", data.memories, (memory) => memory.text, {
-    label: () => "Forget",
-    execute: (memory) => api(`/memories/${memory.id}`, "DELETE"),
-  });
-  items("reminders", data.reminders.filter((record) => !record.acknowledged), (record) => localTime(record.due_at) + (record.calendar_alert ? " · Added to Google Calendar" : ""), {
+  showNotes(data.memories);
+  items("reminders", data.reminders.filter((record) => !record.acknowledged), (record) => {
+    const info = record.delivery;
+    const state = {accepted:"accepted by provider", queued:"queued", sending:"sending",
+      failed_or_unknown:"delivery unconfirmed", skipped:"skipped"}[info?.status];
+    return localTime(record.due_at) + (record.calendar_alert ? " · Added to Google Calendar" : "")
+      + (state ? " · " + (info.channel === "sms" ? "SMS" : "Email") + " " + state : "");
+  }, {
     label: () => "Acknowledge",
     execute: (record) => api(`/reminders/${record.id}/acknowledge`, "POST"),
   });
   const plan = data.plans[0];
+  byId("plan-source").textContent = planSource(plan);
+  const slots = byId("slots");
+  const missing = plan?.unscheduled_task_ids.length ?? 0;
+  const summary = `${missing} ${missing === 1 ? "task" : "tasks"} did not fit.`;
+  if (plan && !plan.slots.length) {
+    slots.dataset.empty = missing
+      ? summary + " Try a longer window or add another one."
+      : "There were no pending tasks when this plan was built.";
+  } else slots.removeAttribute("data-empty");
   overview(data, plan);
   byId("open-count").textContent = data.open_count;
   byId("reminder-count").textContent = data.reminder_count;
   byId("slot-count").textContent = plan?.slots.length ?? 0;
-  items("slots", plan?.slots ?? [], (slot) => localTime(slot.start) + " – " + new Date(slot.end).toLocaleTimeString([], {timeStyle:"short"}));
-  byId("unscheduled").textContent = plan?.unscheduled_task_ids.length ? `${plan.unscheduled_task_ids.length} task(s) did not fit.` : "";
+  items("slots", plan?.slots ?? [], slotTime);
+  byId("unscheduled").textContent = plan?.slots.length && missing ? summary : "";
   await Promise.all([showDue(), loadAdmin(), connections.load(), entering ? chat.refreshSidebar() : undefined]);
 }
 
@@ -341,18 +385,11 @@ submit("task", async (data) => {
   await load();
 });
 
-submit("plan", async (data) => {
-  await api("/plans", "POST", {
-    windows: [{ start: new Date(data.get("start")).toISOString(), end: new Date(data.get("end")).toISOString() }],
-    break_minutes: Number(data.get("break")),
-  });
-  await load();
-});
-
 submit("memory", async (data) => {
   await api("/memories", "POST", Object.fromEntries(data));
   byId("memory").reset();
   await load();
+  notice.textContent = "Saved to your memory.";
 });
 
 submit("reminder", async (data) => {

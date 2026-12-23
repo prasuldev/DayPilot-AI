@@ -15,6 +15,8 @@ export function normalize(raw) {
     size: oneOf(raw?.size, ["default", "small", "large", "larger"]),
     motion: raw?.motion === true,
     enter: raw?.enter !== false,
+    toolsOnly: raw?.toolsOnly === true,
+    suggestMemory: raw?.suggestMemory === true,
   };
 }
 

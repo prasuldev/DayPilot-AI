@@ -48,6 +48,38 @@ class Options(BaseModel):
     whatsapp: bool
 
 
+def trial_lines():
+    """One verified tester only. Never use shared trial numbers as public inboxes."""
+    try:
+        if json.loads(os.getenv('DAVE_PHONE_LINES', '{}')) != {}:
+            return {}
+        routes = json.loads(os.getenv('DAVE_TRIAL_LINES', '{}'))
+        if (not isinstance(routes, dict) or 'tester' not in routes or len(routes) < 2
+                or set(routes) - {'tester', 'calls', 'whatsapp'}):
+            return {}
+        if not all(isinstance(value, str) and re.fullmatch(r'\+[1-9]\d{7,14}', value)
+                   for value in routes.values()):
+            return {}
+        if routes['tester'] in (routes.get('calls'), routes.get('whatsapp')):
+            return {}
+        return routes
+    except ValueError:
+        return {}
+
+
+def trial_for(prefs):
+    if prefs and prefs.email_verified and prefs.phone_verified and prefs.phone:
+        routes = trial_lines()
+        if routes.get('tester') == prefs.phone:
+            return routes
+    return {}
+
+
+def trial_key(routes):
+    # A change to either destination invalidates the prior opt-in.
+    return 'trial:' + routes.get('calls', '') + '/' + routes.get('whatsapp', '')
+
+
 def number_for(prefs):
     if not prefs or not (prefs.email_verified and prefs.phone_verified and prefs.phone):
         return None
@@ -67,6 +99,13 @@ def ready():
 
 def state(db, prefs):
     line = db.get(Line, prefs.user_id)
+    routes = trial_for(prefs)
+    if routes:
+        available = providers.configured('TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN')
+        active = bool(line and line.number == trial_key(routes) and line.phone == prefs.phone)
+        return dict(number=None, ready=available, trial=True,
+                    channels={name: routes[name] for name in ('calls','whatsapp') if name in routes},
+                    calls=active and line.calls, whatsapp=active and line.whatsapp, voice_limit=0)
     number = number_for(prefs)
     active = bool(line and number and line.number == number and line.phone == prefs.phone)
     return dict(number=number, ready=bool(number and ready()), calls=active and line.calls,
@@ -112,8 +151,13 @@ def install_reception(app, database, current_user, base, limit):
         prefs = db.get(Preferences, user.id)
         old = db.get(Line,user.id)
         if data.calls or data.whatsapp:
-            number = number_for(prefs)
-            if not number or not ready():
+            routes = trial_for(prefs)
+            if routes:
+                if (not providers.configured('TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN')
+                        or (data.calls and 'calls' not in routes) or (data.whatsapp and 'whatsapp' not in routes)):
+                    raise HTTPException(403, 'This test channel has no assigned trial number.')
+                number = trial_key(routes)
+            elif (number := number_for(prefs)) is None or not ready():
                 raise HTTPException(403,'Verify your phone and connect an assigned Twilio line first.')
             db.merge(Line(user_id=user.id, number=number, phone=prefs.phone, **data.model_dump()))
         elif old:
@@ -141,19 +185,30 @@ def install_reception(app, database, current_user, base, limit):
         to = form.get('To','')
         if voice == to.startswith('whatsapp:'):
             raise HTTPException(400)
-        line = db.scalar(select(Line).where(Line.number == to.removeprefix('whatsapp:')))
+        routes = trial_lines()
+        destination = to.removeprefix('whatsapp:')
+        route_key = trial_key(routes) if routes else destination
+        line = db.scalar(select(Line).where(Line.number == route_key))
         prefs = db.get(Preferences,line.user_id) if line else None
         root = xml.Element('Response')
         def output():
             return Response(xml.tostring(root,encoding='utf-8'), media_type='application/xml')
-        if not prefs or not state(db,prefs)[channel] or not ready():
+        status = state(db, prefs) if prefs else {}
+        permitted = status.get('ready') and status.get(channel)
+        if routes:
+            expected_sender = ('' if voice else 'whatsapp:') + routes['tester']
+            permitted = (permitted and status.get('trial') and destination == routes.get(channel)
+                         and form.get('From') == expected_sender)
+        if not permitted:
             if voice:
                 xml.SubElement(root,'Reject')
             return output()
         body = form.get('SpeechResult' if voice else 'Body','').strip()[:2000]
         if voice and 'SpeechResult' not in form:
             gather = xml.SubElement(root,'Gather',input='speech',action=url,method='POST',speechTimeout='auto')
-            xml.SubElement(gather,'Say').text = ('Hello, I am Dave, an AI assistant. Your message will be transcribed, '
+            xml.SubElement(gather,'Say').text = (
+                'Dave test line. Your spoken message will be transcribed and saved. Leave a message or hang up now.'
+                if routes else 'Hello, I am Dave, an AI assistant. Your message will be transcribed, '
                 'saved and processed by AI. Please leave a message or hang up now.')
             xml.SubElement(root,'Hangup')
             return output()
@@ -171,6 +226,9 @@ def install_reception(app, database, current_user, base, limit):
             db.commit()
         except IntegrityError:
             db.rollback()
+            return output()
+        if routes:
+            xml.SubElement(root, 'Say' if voice else 'Message').text = 'Dave saved your test message.'
             return output()
         try:
             answer = await asyncio.wait_for(reply(body), 6)
