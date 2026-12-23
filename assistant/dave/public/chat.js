@@ -12,6 +12,9 @@ export function setupChat(api, run, preferences, connections) {
   const status = byId("chat-status");
   const messages = byId("chat-messages");
   const sidebarToggle = byId("toggle-sidebar");
+  const mobileOpener = byId("open-sidebar");
+  const searchButton = byId("search-toggle");
+  const searchField = byId("chat-search");
   let conversations = [];
   let current = null;
   let turns = [];
@@ -21,20 +24,43 @@ export function setupChat(api, run, preferences, connections) {
   let selectionVersion = 0;
 
   const smallScreen = matchMedia("(max-width: 760px)");
+  let desktopOpen = true;
+  function setSearch(open) {
+    searchField.hidden = !open;
+    searchButton.setAttribute("aria-expanded", String(open));
+    byId("chat-history-label").textContent = open ? "Search results" : "Recent chats";
+    if (open) searchField.focus();
+    else if (searchField.value) {
+      searchField.value = "";
+      showList();
+    }
+  }
   function setSidebar(open) {
+    const mobile = smallScreen.matches;
+    if (!mobile) desktopOpen = open;
+    if (!open) setSearch(false);
     byId("workspace").dataset.sidebar = open ? "open" : "closed";
     sidebarToggle.setAttribute("aria-expanded", String(open));
-    byId("chat-sidebar").inert = !open;
-    if (smallScreen.matches && open) byId("close-sidebar").focus();
+    mobileOpener.setAttribute("aria-expanded", String(open));
+    sidebarToggle.title = mobile ? "Close sidebar" : open ? "Collapse sidebar" : "Expand sidebar";
+    sidebarToggle.setAttribute("aria-label", sidebarToggle.title);
+    byId("chat-sidebar").inert = mobile && !open;
+    byId("chat-main").inert = mobile && open;
+    if (mobile && open) sidebarToggle.focus();
   }
   function dismissSidebar() {
-    if (smallScreen.matches) setSidebar(false);
+    if (smallScreen.matches && byId("workspace").dataset.sidebar === "open") {
+      setSidebar(false);
+      mobileOpener.focus();
+    }
   }
-  smallScreen.addEventListener("change", () => setSidebar(!smallScreen.matches));
+  smallScreen.addEventListener("change", () => setSidebar(!smallScreen.matches && desktopOpen));
   setSidebar(!smallScreen.matches);
-  byId("close-sidebar").onclick = byId("sidebar-scrim").onclick = () => {
-    dismissSidebar();
-    sidebarToggle.focus();
+  mobileOpener.onclick = () => setSidebar(true);
+  byId("sidebar-scrim").onclick = dismissSidebar;
+  sidebarToggle.onclick = () => {
+    if (smallScreen.matches) dismissSidebar();
+    else setSidebar(!desktopOpen);
   };
 
   const tools = byId("tools-dialog");
@@ -43,7 +69,8 @@ export function setupChat(api, run, preferences, connections) {
   function heading() {
     const selected = !tools.hidden;
     const title = conversations.find(item => item.id === current)?.title;
-    byId("chat-title").textContent = selected ? byId("tools-heading").textContent : title || (current ? "New chat" : "Overview");
+    byId("chat-title").hidden = selected || !current;
+    byId("chat-title").textContent = current ? title || "New chat" : "";
     byId("overview").setAttribute("aria-current", !selected && !current ? "page" : "false");
     byId("chat-menu").hidden = !current || selected;
   }
@@ -228,6 +255,7 @@ export function setupChat(api, run, preferences, connections) {
 
   async function open(id = null) {
     reminder = reminderDialogue();
+    setSearch(false);
     if (composer.dataset.lookup === "wikipedia") {
       composer.elements.search.checked = false;
       composer.elements.search.dispatchEvent(new Event("change"));
@@ -263,7 +291,7 @@ export function setupChat(api, run, preferences, connections) {
     status.textContent = "";
     sendButton.disabled = false;
     composer.reset();
-    byId("chat-search").value = "";
+    setSearch(false);
     byId("chat-menu").open = false;
     for (const id of ["rename-dialog", "delete-dialog"]) byId(id).close();
     dismissSidebar();
@@ -397,15 +425,11 @@ export function setupChat(api, run, preferences, connections) {
     await open();
     prompt.focus();
   }));
-  byId("chat-search").addEventListener("input", showList);
-  byId("search-toggle").onclick = () => {
-    const field = byId("chat-search");
-    field.hidden = !field.hidden;
-    byId("search-toggle").setAttribute("aria-expanded", String(!field.hidden));
-    if (field.hidden) { field.value = ""; showList(); }
-    else field.focus();
+  searchField.addEventListener("input", showList);
+  searchButton.onclick = () => {
+    if (!smallScreen.matches && !desktopOpen) setSidebar(true);
+    setSearch(searchField.hidden);
   };
-  sidebarToggle.addEventListener("click", () => setSidebar(sidebarToggle.getAttribute("aria-expanded") !== "true"));
   document.addEventListener("keydown", (event) => {
     if (byId("workspace").hidden || document.querySelector("dialog[open]")) return;
     if (event.altKey && event.key.toLowerCase() === "n" && !event.repeat) {
@@ -413,8 +437,11 @@ export function setupChat(api, run, preferences, connections) {
       byId("new-chat").click();
     }
     if (event.key === "Escape") {
-      if (!byId("chat-search").hidden && event.target === byId("chat-search")) byId("search-toggle").click();
-      else if (smallScreen.matches && sidebarToggle.getAttribute("aria-expanded") === "true") byId("close-sidebar").click();
+      if (!searchField.hidden) {
+        setSearch(false);
+        searchButton.focus();
+      }
+      else if (smallScreen.matches && byId("workspace").dataset.sidebar === "open") dismissSidebar();
       else if (!tools.hidden) panel(null);
     }
   });
@@ -478,8 +505,7 @@ export function setupChat(api, run, preferences, connections) {
 
   function searchChats() {
     setSidebar(true);
-    if (byId("chat-search").hidden) byId("search-toggle").click();
-    byId("chat-search").focus();
+    setSearch(true);
   }
   return { reset, refreshSidebar, panel, searchChats };
 }

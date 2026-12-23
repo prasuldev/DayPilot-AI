@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {setupChat} from '../dave/public/chat.js';
 import {memoryIntent} from '../dave/public/memory.js';
+import {readFileSync} from 'node:fs';
 
 test('typed questions use only the provider chosen for this account', async t=>{
   const {send,calls}=fixture(t,{provider:"muse"});
@@ -16,7 +17,7 @@ function fixture(t, options = {}) {
   const reviews=[];
   function node(){
     return {children:[], dataset:{}, value:'', isConnected:true, classList:{toggle(){}},
-      setAttribute(){}, querySelectorAll:()=>[], focus(){this.focused=true;},
+      setAttribute(key,value){this[key]=value;}, querySelectorAll:()=>[], querySelector:()=>null, focus(){this.focused=true;},
       addEventListener(name,fn){this[name]=fn;}, append(...children){this.children.push(...children);},
       replaceChildren(...children){this.children=children;}};
   }
@@ -24,8 +25,11 @@ function fixture(t, options = {}) {
     if(!nodes.has(id))nodes.set(id,node());
     return nodes.get(id);
   }
+  const viewport=node();
+  viewport.matches=options.mobile===true;
+  el('chat-search').hidden=true;
   const globals={document:{...node(),getElementById:el,createElement:node,dispatchEvent(){}},
-    window:{},matchMedia:()=>node(),FormData:class {
+    window:{},matchMedia:()=>viewport,FormData:class {
       get(){return el('prompt').value;}
       has(){return false;}
     }};
@@ -44,12 +48,70 @@ function fixture(t, options = {}) {
     assert.equal(path,'/conversations/1/turns');
     return {id:3,prompt:data.message,error:'OpenAI API credits are exhausted.'};
   },fn=>fn,{get:()=>options},{review:(...args)=>reviews.push(args)});
-  return {el,calls,reviews,send:async text=>{
+  return {el,calls,reviews,viewport,send:async text=>{
     el('prompt').value=text;
     await el('question').submit();
     return el('chat-messages').children.at(-1);
   }};
 }
+
+test('sidebar puts navigation at the brand, without a badge or dashboard breadcrumb',()=>{
+  const html=readFileSync(new URL('../dave/public/index.html',import.meta.url),'utf8');
+  const sidebar=html.split('<aside id="chat-sidebar"')[1].split('</aside>')[0];
+  assert.doesNotMatch(sidebar,/<kbd|Alt N|<h2>Workspace/);
+  const ids=['wordmark','toggle-sidebar','new-chat','search-toggle','overview','tools-nav','chat-list','settings-open'];
+  const positions=ids.map(id=>sidebar.indexOf(id));
+  assert.ok(positions.every((pos,index)=>pos>=0 && (!index || pos>positions[index-1])));
+  assert.doesNotMatch(html.split('<header class="chat-header">')[1].split('</header>')[0],/Workspace|Overview|crumb|toggle-sidebar/);
+});
+
+test('the desktop rail retains actions and restores expanded search with keyboard dismissal',async t=>{
+  const {el,viewport,calls}=fixture(t);
+  const toggle=el('toggle-sidebar');
+  assert.equal(toggle['aria-expanded'],'true');
+  toggle.onclick();
+  assert.equal(toggle['aria-expanded'],'false');
+  assert.equal(el('chat-sidebar').inert,false);
+  el('search-toggle').onclick();
+  assert.equal(toggle['aria-expanded'],'true');
+  assert.equal(el('chat-search').focused,true);
+  el('chat-search').value='test';
+  document.keydown({key:'Escape'});
+  assert.equal(el('chat-search').value,'');
+  assert.equal(el('chat-search').hidden,true);
+  assert.equal(el('search-toggle').focused,true);
+  toggle.onclick();
+  viewport.matches=true;viewport.change();
+  assert.equal(el('chat-sidebar').inert,true);
+  viewport.matches=false;viewport.change();
+  assert.equal(el('workspace').dataset.sidebar,'closed');
+  assert.equal(el('chat-sidebar').inert,false);
+  await el('new-chat').click();
+  assert.equal(el('chat-title').hidden,true);
+  assert.equal(el('prompt').focused,true);
+  assert.deepEqual(calls,[]);
+});
+
+test('the mobile drawer isolates the page and restores focus on dismissal',async t=>{
+  const {el}=fixture(t,{mobile:true});
+  const trigger=el('open-sidebar');
+  assert.equal(el('chat-sidebar').inert,true);
+  trigger.onclick();
+  assert.equal(trigger['aria-expanded'],'true');
+  assert.equal(el('chat-main').inert,true);
+  assert.equal(el('toggle-sidebar').focused,true);
+  el('sidebar-scrim').onclick();
+  assert.equal(trigger.focused,true);
+  assert.equal(el('chat-main').inert,false);
+  trigger.onclick();
+  document.keydown({key:'Escape'});
+  assert.equal(trigger['aria-expanded'],'false');
+  trigger.onclick();
+  await el('new-chat').click();
+  assert.equal(el('chat-main').inert,false);
+  assert.equal(el('chat-sidebar').inert,true);
+  assert.equal(el('prompt').focused,true);
+});
 
 test('restoring a failed question protects drafts and does not resend or retry automatically',async t=>{
   const {el,send,calls}=fixture(t);

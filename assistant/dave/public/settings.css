@@ -57,7 +57,7 @@
 #settings kbd{display:inline-block;white-space:nowrap;font-family:inherit;font-size:.86rem;background:var(--input);color:var(--body);border:1px solid var(--line);padding:4px 9px;border-radius:7px}
 #settings select,#settings input[type=text]{padding:8px 10px;background:var(--input);width:auto;max-width:51%;font-size:.9rem;border-radius:10px}
 #settings select{cursor:pointer}
-#ai-picker{margin-left:auto;flex:none;display:inline-flex;align-items:center;gap:7px;padding:7px 12px;min-height:34px;border:1px solid var(--line);border-radius:999px;color:var(--text);background:var(--panel);font-size:.82rem;font-weight:550}
+#ai-picker{flex:none;display:inline-flex;align-items:center;gap:9px;padding:7px 10px;min-height:36px;border:0;border-radius:10px;color:var(--text);background:transparent;font-size:1.08rem;font-weight:560}
 #ai-picker:after{content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-1px) rotate(45deg)}
 #ai-picker:hover{background:var(--active)}
 #settings .ai-config{padding:15px 16px;display:grid;gap:7px;border:1px solid var(--line);border-radius:15px;background:var(--side);min-width:0}
@@ -68,7 +68,7 @@
 #settings #ai-choice{flex:1 1 195px;min-width:0;max-width:100%;width:100%}
 #settings #ai-use{flex:0 0 auto}
 @media(max-width:580px){
-  #ai-picker{font-size:.75rem;padding:6px 9px}
+  #ai-picker{font-size:.94rem;padding:6px 7px}
   #settings .ai-config{padding:12px}
   #settings #ai-use{flex:1 1 100%}
   .chat-header:has(#chat-menu:not([hidden])) #chat-menu summary{font-size:0}
