@@ -1,0 +1,24 @@
+plugins { id "com.android.application" }
+
+android {
+    namespace "ai.daypilot.dave"
+    compileSdk 36
+    defaultConfig {
+        applicationId "ai.daypilot.dave"
+        minSdk 29
+        targetSdk 36
+        versionCode 1
+        versionName "0.1"
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    sourceSets.main.assets.srcDir("../../shared")
+}
+
+dependencies {
+    implementation "com.alphacephei:vosk-android:0.3.75@aar"
+    implementation "net.java.dev.jna:jna:5.18.1@aar"
+    implementation "org.mozilla:rhino:1.7.15"
+}

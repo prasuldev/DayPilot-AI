@@ -1,0 +1,12 @@
+**/.gradle/
+**/local.properties
+**/.idea/
+**/xcuserdata/
+**/DerivedData/
+**/*.xcuserstate
+**/*.keystore
+**/*.jks
+**/*.apk
+**/*.ipa
+android/app/src/main/assets/en-us/*
+!android/app/src/main/assets/en-us/uuid

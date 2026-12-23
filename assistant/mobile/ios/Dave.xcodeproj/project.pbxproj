@@ -1,0 +1,71 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    classes = {};
+    objectVersion = 56;
+    objects = {
+        DA0000000000000000000001 = {isa = PBXProject; buildConfigurationList = DA0000000000000000000002; compatibilityVersion = "Xcode 14.0";
+            developmentRegion = en; knownRegions = (en, Base); mainGroup = DA0000000000000000000003; productRefGroup = DA0000000000000000000004;
+            projectDirPath = ""; projectRoot = ""; targets = (DA0000000000000000000005); };
+        DA0000000000000000000002 = {isa = XCConfigurationList; buildConfigurations = (DA0000000000000000000006, DA0000000000000000000007);
+            defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+        DA0000000000000000000003 = {isa = PBXGroup; children = (DA0000000000000000000008, DA0000000000000000000009, DA0000000000000000000004); sourceTree = "<group>"; };
+        DA0000000000000000000004 = {isa = PBXGroup; children = (DA0000000000000000000010); name = Products; sourceTree = "<group>"; };
+        DA0000000000000000000005 = {isa = PBXNativeTarget; buildConfigurationList = DA0000000000000000000011;
+            buildPhases = (DA0000000000000000000012, DA0000000000000000000013, DA0000000000000000000014); buildRules = (); dependencies = ();
+            name = Dave; productName = Dave; productReference = DA0000000000000000000010; productType = "com.apple.product-type.application"; };
+        DA0000000000000000000006 = {isa = XCBuildConfiguration; buildSettings = {SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+            CLANG_ENABLE_MODULES = YES; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG; };
+            name = Debug; };
+        DA0000000000000000000007 = {isa = XCBuildConfiguration; buildSettings = {SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+            CLANG_ENABLE_MODULES = YES; SWIFT_COMPILATION_MODE = wholemodule; }; name = Release; };
+        DA0000000000000000000008 = {isa = PBXGroup; path = Dave; children = (DA0000000000000000000015, DA0000000000000000000016, DA0000000000000000000017); sourceTree = "<group>"; };
+        DA0000000000000000000009 = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = dave.js;
+            path = "../shared/dave.js"; sourceTree = SOURCE_ROOT; };
+        DA0000000000000000000010 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0;
+            path = Dave.app; sourceTree = BUILT_PRODUCTS_DIR; };
+        DA0000000000000000000011 = {isa = XCConfigurationList; buildConfigurations = (DA0000000000000000000018, DA0000000000000000000019);
+            defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+        DA0000000000000000000012 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (DA0000000000000000000020, DA0000000000000000000021); runOnlyForDeploymentPostprocessing = 0; };
+        DA0000000000000000000013 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        DA0000000000000000000014 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (DA0000000000000000000022, DA0000000000000000000023); runOnlyForDeploymentPostprocessing = 0; };
+        DA0000000000000000000015 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DaveApp.swift; sourceTree = "<group>"; };
+        DA0000000000000000000016 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AskDave.swift; sourceTree = "<group>"; };
+        DA0000000000000000000017 = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+        DA0000000000000000000018 = {isa = XCBuildConfiguration; buildSettings = {
+                CODE_SIGN_STYLE = Automatic;
+                GENERATE_INFOPLIST_FILE = YES;
+                INFOPLIST_KEY_CFBundleDisplayName = Dave;
+                INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+                INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+                MARKETING_VERSION = 0.1;
+                CURRENT_PROJECT_VERSION = 1;
+                PRODUCT_BUNDLE_IDENTIFIER = ai.daypilot.dave;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+                SUPPORTS_MACCATALYST = NO;
+                SWIFT_VERSION = 5.0;
+                TARGETED_DEVICE_FAMILY = 1;
+            }; name = Debug; };
+        DA0000000000000000000019 = {isa = XCBuildConfiguration; buildSettings = {
+                CODE_SIGN_STYLE = Automatic;
+                GENERATE_INFOPLIST_FILE = YES;
+                INFOPLIST_KEY_CFBundleDisplayName = Dave;
+                INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+                INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+                MARKETING_VERSION = 0.1;
+                CURRENT_PROJECT_VERSION = 1;
+                PRODUCT_BUNDLE_IDENTIFIER = ai.daypilot.dave;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+                SUPPORTS_MACCATALYST = NO;
+                SWIFT_VERSION = 5.0;
+                TARGETED_DEVICE_FAMILY = 1;
+            }; name = Release; };
+        DA0000000000000000000020 = {isa = PBXBuildFile; fileRef = DA0000000000000000000015; };
+        DA0000000000000000000021 = {isa = PBXBuildFile; fileRef = DA0000000000000000000016; };
+        DA0000000000000000000022 = {isa = PBXBuildFile; fileRef = DA0000000000000000000009; };
+        DA0000000000000000000023 = {isa = PBXBuildFile; fileRef = DA0000000000000000000017; };
+    };
+    rootObject = DA0000000000000000000001;
+}

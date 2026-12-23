@@ -1,0 +1,99 @@
+name: Dave mobile smoke tests
+on:
+  workflow_dispatch:
+  push:
+    branches: [build/dave-mobile]
+    paths:
+      - 'assistant/mobile/**'
+      - 'assistant/tests/mobile-voice.test.mjs'
+      - '.github/workflows/dave-mobile.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dave-mobile-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    if: github.repository == 'prasuldev/DayPilot-AI' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check shared command behavior
+        run: node --test assistant/tests/mobile-voice.test.mjs
+      - name: Prepare Gradle and offline speech data
+        working-directory: assistant/mobile/android
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -x "$JAVA_HOME_17_X64/bin/java"
+          test -f "$ANDROID_HOME/platforms/android-36/android.jar"
+          curl --fail --location --silent --show-error --retry 3 --proto '=https' --proto-redir '=https' https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o "$RUNNER_TEMP/gradle.zip"
+          echo "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  $RUNNER_TEMP/gradle.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          model=vosk-model-small-en-us-0.15
+          curl --fail --location --silent --show-error --retry 3 --proto '=https' --proto-redir '=https' "https://alphacephei.com/vosk/models/$model.zip" -o "$RUNNER_TEMP/model.zip"
+          echo "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498  $RUNNER_TEMP/model.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/model.zip" -d "$RUNNER_TEMP"
+          assets=app/src/main/assets
+          cp -R "$RUNNER_TEMP/$model/." "$assets/en-us/"
+          test -s "$assets/en-us/uuid"
+          test -s "$assets/en-us/am/final.mdl"
+          test -s "$assets/en-us/conf/model.conf"
+          test -d "$assets/en-us/graph"
+          curl --fail --silent --show-error --retry 3 https://www.apache.org/licenses/LICENSE-2.0.txt -o "$assets/Apache-2.0.txt"
+          echo 'Vosk small English US 0.15 by Alpha Cephei. Apache 2.0. https://alphacephei.com/vosk/models' > "$assets/model-notice.txt"
+      - name: Compile and verify debug APK
+        working-directory: assistant/mobile/android
+        shell: bash
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          "$RUNNER_TEMP/gradle-8.11.1/bin/gradle" --no-daemon :app:assembleDebug
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          "$signer" verify --verbose "$apk"
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/apk-list"
+          for path in assets/dave.js assets/en-us/uuid assets/en-us/am/final.mdl assets/en-us/conf/model.conf lib/arm64-v8a/libvosk.so lib/arm64-v8a/libjnidispatch.so; do
+            grep -Fxq "$path" "$RUNNER_TEMP/apk-list" || { echo "Missing $path"; exit 1; }
+          done
+          sha256sum "$apk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Dave-Android-debug
+          path: assistant/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  iphone:
+    if: github.repository == 'prasuldev/DayPilot-AI' && github.event.repository.private == false
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build and validate the iPhone simulator app
+        working-directory: assistant/mobile/ios
+        shell: bash
+        run: |
+          set -euo pipefail
+          plutil -lint Dave/PrivacyInfo.xcprivacy
+          xcodebuild -project Dave.xcodeproj -scheme Dave -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/Derived" CODE_SIGNING_ALLOWED=NO build
+          app="$RUNNER_TEMP/Derived/Build/Products/Debug-iphonesimulator/Dave.app"
+          test -x "$app/Dave"
+          cmp "$app/dave.js" ../shared/dave.js
+          test -s "$app/PrivacyInfo.xcprivacy"
+          plutil -lint "$app/Info.plist"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/Dave-Simulator.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Dave-iPhone-simulator
+          path: ${{ runner.temp }}/Dave-Simulator.zip
+          if-no-files-found: error
+          retention-days: 7
