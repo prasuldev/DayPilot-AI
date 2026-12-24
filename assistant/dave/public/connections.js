@@ -1,6 +1,7 @@
 import { liveLimitMessage, needsCredits, startVoiceSample } from './voice-sample.js';
 import { clockReply, command, listReply, normalizeSpeech, reminderDialogue, speechSegments, spokenText, voiceContext } from './voice-dialogue.js';
 import { microphoneCheck } from './sound-check.js';
+import { setupDictation } from './dictation.js';
 import { devicePreferences } from './preferences.js';
 import { memoryIntent, recalledText } from './memory.js';
 
@@ -17,8 +18,26 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
       el('mic-check').textContent=active?'Stop check':'Check microphone';
     }
   });
+  const dictation=setupDictation({
+    button:el('dictate'), prompt:el('prompt'), status:el('voice-note'),
+    locale:()=>preferences.get().locale,
+    canWrite:()=>!call && !document.hidden && !el('workspace').hidden,
+    beforeStart(){
+      leaveVoiceSettings();
+      playback++;
+      silence();
+      window.speechSynthesis?.cancel();
+      el('call-status').textContent='';
+      el('notice').textContent='';
+      el('switch-browser').hidden=true;
+    }
+  });
+  document.addEventListener?.('keydown',event=>{
+    if(event.key==='Escape' && dictation.active())dictation.cancel();
+  });
+  el('settings').addEventListener('focusin',()=>dictation.cancel());
   el('mic-check').onclick=()=>{
-    if(call || el('dictate').disabled){
+    if(call || dictation.active()){
       el('mic-result').textContent='End voice chat or dictation before testing the microphone.';
       return;
     }
@@ -218,6 +237,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
   document.addEventListener?.('dave-voice',event=>{
     if(!event.cancelable)return;
     event.preventDefault();
+    dictation.cancel();
     if(call)stopVoice();
     const status=el('call-status');
     speak(spokenText(event.detail.text)||'The link is on screen.',name=>{status.textContent='Read aloud · '+name;},()=>{status.textContent='No matching voice could play. Check Settings → Browser voice.';});
@@ -574,7 +594,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     if(stopLiveSample)return stopLiveSample();
     if(useBrowser || el('live-sample-row').hidden)return;
     el('live-recovery').hidden=true;
-    if(call || el('dictate').disabled){
+    if(call || dictation.active()){
       liveInfo.textContent='End voice chat or dictation before previewing.';
       return;
     }
@@ -974,7 +994,8 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     stopLiveSample?.();
     micCheck.stop();
     if(call) { stopVoice(); el('call-status').textContent='Microphone stopped.'; return; }
-    if(el('dictate').disabled){el('call-status').textContent='Finish dictation before starting voice chat.';return;}
+    if(dictation.active()){el('call-status').textContent='Finish dictation before starting voice chat.';return;}
+    dictation.cancel();
     playback++;
     silence();
     window.speechSynthesis?.cancel();
@@ -1212,6 +1233,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
   }
   function stop() {
     statusVersion++;
+    dictation.cancel();
     switchBrowser.hidden=true;
     notificationValues=null;
     leaveVoiceSettings();
@@ -1236,9 +1258,9 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     if(audioContext) {void audioContext.close();audioContext=null;}
     alarmLabel();
   }
-  window.addEventListener('pagehide',()=>{leaveVoiceSettings();stopVoice();});
+  window.addEventListener('pagehide',()=>{dictation.cancel();leaveVoiceSettings();stopVoice();});
   document.addEventListener?.('visibilitychange',()=>{
-    if(document.hidden)leaveVoiceSettings();
+    if(document.hidden){dictation.cancel();leaveVoiceSettings();}
     if(document.hidden && call) {
       stopVoice();
       el('call-status').textContent='Voice chat stopped when you left this tab.';
@@ -1254,7 +1276,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
       el('notice').textContent='You have been unsubscribed.';
     });
   }
-  return {load,stop,alarm,loadVoice,applyMode,leaveVoiceSettings,review,providers:()=>providers,armed:()=>audioContext?.state==="running",
+  return {load,stop,alarm,loadVoice,applyMode,leaveVoiceSettings,review,stopDictation:dictation.cancel,providers:()=>providers,armed:()=>audioContext?.state==="running",
     refreshDelivery(){stopPreview();setVoice();},
     resetNotifications(){if(notificationValues)applyNotificationForm(notificationValues);}
   };

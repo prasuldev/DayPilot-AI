@@ -75,6 +75,7 @@ export function setupChat(api, run, preferences, connections) {
     byId("chat-menu").hidden = !current || selected;
   }
   function panel(key) {
+    connections.stopDictation?.();
     const selected = key && byId(key).closest("section");
     tools.hidden = back.hidden = !selected;
     byId("chat-scroll").hidden = Boolean(selected);
@@ -302,6 +303,7 @@ export function setupChat(api, run, preferences, connections) {
   async function sendMessage(event, topic = null) {
     event?.preventDefault();
     if (pending) return;
+    connections.stopDictation?.();
     const data = new FormData(composer);
     const text = topic ?? data.get("message").trim();
     if (!text) return;
@@ -453,6 +455,7 @@ export function setupChat(api, run, preferences, connections) {
   });
   for (const button of document.querySelectorAll("[data-prompt]")) {
     button.addEventListener("click", () => {
+      connections.stopDictation?.();
       prompt.value = button.dataset.prompt;
       prompt.focus();
     });

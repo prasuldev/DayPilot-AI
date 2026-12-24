@@ -400,28 +400,6 @@ submit("reminder", async (data) => {
   await load();
 });
 
-const recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-if (recognition) {
-  const dictation = new recognition();
-  const dictate = byId("dictate");
-  dictate.hidden = false;
-  byId("voice-note").hidden = false;
-  let dictationVersion;
-  dictate.addEventListener("click", run(() => {
-    dictationVersion = workspaceVersion;
-    dictation.lang = preferences.get().locale;
-    dictation.start();
-    dictate.disabled = true;
-  }));
-  dictation.onresult = (event) => {
-    if (dictationVersion === workspaceVersion && !byId("workspace").hidden) {
-      byId("question").elements.message.value = event.results[0][0].transcript;
-    }
-  };
-  dictation.onerror = () => { notice.textContent = "Dictation could not start or capture speech."; };
-  dictation.onend = () => { dictate.disabled = false; };
-}
-
 const theme = byId("theme");
 function applyTheme(value) {
   theme.value = value;
