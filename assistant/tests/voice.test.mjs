@@ -107,7 +107,7 @@ test('silent endings retry until cancelled, with no restarts after cancellation'
   assert.equal(button['aria-pressed'],'false');
 });
 
-async function browserFixture(t, request, ai=false, preferences) {
+async function browserFixture(t, request, ai=false, preferences, free=false) {
   t.mock.timers.enable({apis:['setTimeout']});
   const el=fixture(), inputs=[], replies=[], events={};
   el('dictate').hidden=false;
@@ -138,7 +138,7 @@ async function browserFixture(t, request, ai=false, preferences) {
     }
   };
   const connections=setupConnections(async (path,...args)=>{
-    if(path==='/integrations/status')return {available:{voice:false,ai}};
+    if(path==='/integrations/status')return {free_account:free,available:{voice:false,ai}};
     if(request)return request(path,...args);
     throw new Error('Unexpected request '+path);
   },fn=>fn,()=>{},preferences);
@@ -179,6 +179,25 @@ test('browser voice memory waits for confirmation and cancels cleanly', async t=
   f.inputs.at(-1).hear('Remember that I like red tea');
   await f.el('action-confirm').onclick();
   assert.deepEqual(sent,[['/memories','POST',{text:'I like red tea'}]]);
+});
+
+test('public voice asks for built-in tools and listens again without a provider',async t=>{
+  const sent=[];
+  const f=await browserFixture(t, async (...args)=>{
+    sent.push(args);
+    return {answer:'Twelve.'};
+  },false,undefined,true);
+  f.inputs[0].hear('What is five plus seven?');
+  for(let n=0;n<8;n++)await Promise.resolve();
+  assert.equal(sent.length,1);
+  assert.equal(sent[0][0],'/intelligence/ask');
+  assert.equal(sent[0][2].tools_only,true);
+  assert.equal(sent[0][2].provider,undefined);
+  assert.equal(f.replies.at(-1).text,'Twelve.');
+  f.replies.at(-1).onend();
+  t.mock.timers.tick(1000);
+  assert.equal(f.inputs.length,2);
+  await f.button.onclick();
 });
 
 test('basic browser voice skips cloud AI even with a configured provider', async t=>{

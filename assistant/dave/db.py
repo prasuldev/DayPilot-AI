@@ -13,6 +13,13 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(320), unique=True)
     password_hash: Mapped[str] = mapped_column(Text)
     admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    free: Mapped["FreeAccount | None"] = relationship(lazy="joined")
+
+
+class FreeAccount(Base):
+    """Public registrations are marked in the same transaction as their login."""
+    __tablename__ = "dave_free_accounts"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
 
 
 class Personalization(Base):

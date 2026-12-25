@@ -1,6 +1,18 @@
-# Dave workspace development preview
+# Dave workspace
 
 The workspace runs separately from the public dave.ai site. It uses a real database for accounts, sessions, tasks, plans, reminders, and explicit saved memory. The planner carries forward DayPilot's priority and deadline ordering, complete-task placement, and support for nonoverlapping availability windows.
+
+## Free public access
+
+The mounted workspace at [Dave](https://daypilot-ai-28fd.onrender.com/dave/) allows public sign-up on persistent storage. Set `DAVE_PUBLIC_REGISTRATION=1` to opt in on another deployment. Temporary hosted previews still require an invite. To close new public sign-ups, keep a strong private `DAVE_PREVIEW_INVITE` of at least 24 characters, set `DAVE_PUBLIC_REGISTRATION=0` and restart. Keep this version's access checks and the `dave_free_accounts` table when reverting other changes. Older versions cannot enforce the free plan.
+
+Every public sign-up creates its free account marker in the same transaction, even if an invite is supplied. Returning accounts keep their original access. Free accounts can save chats, manage tasks and reminders, plan time, use memory, run calculations and speak in supported browsers. The browser's speech service may process audio. An explicit Wikipedia lookup sends the topic to Wikipedia. Free accounts have no access to operator-funded AI, Realtime, Google connections, calls, email or SMS. Save your password securely because email recovery is unavailable for these accounts.
+
+Built-in tools have no daily allowance. Sign-up and authentication have short abuse limits. Each process permits 120 write requests per minute per free user. Public registration also has a shared limit of 100 attempts per hour. Wikipedia and cloud AI use separate hourly counters. Metered provider limits still apply to connected accounts.
+
+Use **Install Dave** on the sign-in page or in **Settings → General**. On iPhone open the site in Safari and choose **Share → Add to Home Screen**. On Android use the Chrome installation menu. Dave requires a connection and foreground voice support. The worker only handles navigation to the app start page and never caches personal data.
+
+From the assistant directory, run `python check_capacity.py 10 100 1000` for a local burst test. This uses separate synthetic signed-in accounts, checks private data isolation and calculations, and reports failures and the 95th percentile response time. It does not measure Render capacity, simultaneous sign-ins, streaming audio or AI providers.
 
 ## Run locally
 
@@ -97,7 +109,7 @@ Existing password authentication, private chats, task planning, saved memory, th
 
 | Integration | Required settings |
 | --- | --- |
-| Persistent workspace | `DAVE_DATABASE_URL` (PostgreSQL), `DAVE_ORIGIN` (assistant HTTPS URL), keep `DAVE_PREVIEW_INVITE` until public registration is hardened; remove `DAVE_TEMPORARY_PREVIEW` only after configuring PostgreSQL |
+| Persistent workspace | `DAVE_DATABASE_URL` (PostgreSQL), `DAVE_ORIGIN` (assistant HTTPS origin), `DAVE_PUBLIC_REGISTRATION` as above. Keep `DAVE_PREVIEW_INVITE` for private deployments. Remove `DAVE_TEMPORARY_PREVIEW` only after configuring PostgreSQL. |
 | Text intelligence/search | `OPENAI_API_KEY`, `DAVE_OPENAI_MODEL` |
 | Conversational voice | `OPENAI_API_KEY`, `DAVE_REALTIME_MODEL` (a Realtime-capable model available to the account) |
 | Google | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `DAVE_ENCRYPTION_KEY` (Fernet key); enable Gmail and Calendar APIs and register `https://YOUR-ASSISTANT-HOST/integrations/google/callback` |
@@ -113,7 +125,7 @@ Create the initial admin by promoting a known account in the database; there is 
 
 ### Release verification and remaining gates
 
-Automated tests use provider doubles only inside tests; production adapters always call real providers or fail clearly. Offline tests do not establish that live OAuth, email, SMS or voice work. A full public launch remains blocked until provider credentials, persistent storage, scheduler uptime and live end-to-end tests are completed. Google may require OAuth app verification for external users. This release remains an invite-only preview, not a completed public SaaS launch.
+Automated tests simulate external providers. Live OAuth, email, SMS, cloud voice and scheduler uptime require separate end-to-end checks on connected accounts. Google may require OAuth app verification for external users.
 
 ## Phone answering and WhatsApp
 

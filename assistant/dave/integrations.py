@@ -85,7 +85,13 @@ def preferences(db, user):
     if prefs is None:
         prefs = Preferences(user_id=user.id, unsubscribe_token=secrets.token_urlsafe(32))
         db.add(prefs)
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            prefs = db.get(Preferences, user.id)
+            if prefs is None:
+                raise
     return prefs
 
 
@@ -158,7 +164,13 @@ async def primary_busy(db, user, start, end):
     raise HTTPException(503, "Dave couldn’t check the full calendar range. Try again or build a manual plan.")
 
 
-def install(app, database, current_user, origin, mount_path=""):
+def install(app, database, signed_in, origin, mount_path=""):
+    def current_user(user=Depends(signed_in)):
+        """Metered and external routes require an existing connected account."""
+        if user.free:
+            raise HTTPException(403, 'This connection is unavailable on a free account.')
+        return user
+
     reception.install_reception(app, database, current_user, origin, limit)
 
     def admin(user=Depends(current_user)):
@@ -167,7 +179,16 @@ def install(app, database, current_user, origin, mount_path=""):
         return user
 
     @app.get('/integrations/status')
-    def status(user=Depends(current_user), db: Session = Depends(database)):
+    def status(user=Depends(signed_in), db: Session = Depends(database)):
+        if user.free:
+            return {
+                'free_account': True, 'email_verified': False, 'phone_verified': False,
+                'phone_verification_pending': False, 'phone': None,
+                'reception': dict(number=None, ready=False, calls=False, whatsapp=False),
+                'reminder_channel': 'browser', 'email_marketing': False, 'sms_marketing': False,
+                'google_connected': False, 'ai_providers': [],
+                'available': dict.fromkeys(('ai','voice','google','email','otp','sms'), False),
+            }
         prefs = preferences(db, user)
         challenge = db.get(Challenge, f'phone:{user.id}')
         return {
@@ -254,7 +275,11 @@ def install(app, database, current_user, origin, mount_path=""):
         return {'verified': True}
 
     @app.put('/preferences')
-    def save_preferences(data: PreferenceInput, user=Depends(current_user), db: Session = Depends(database)):
+    def save_preferences(data: PreferenceInput, user=Depends(signed_in), db: Session = Depends(database)):
+        if user.free:
+            if data.email_marketing or data.sms_marketing or data.reminder_channel != 'browser':
+                raise HTTPException(403, 'Free accounts support browser reminders only.')
+            return {'saved': True}
         prefs = preferences(db, user)
         if (data.email_marketing or data.reminder_channel == 'email') and not prefs.email_verified:
             raise HTTPException(403, 'Verify your email first.')

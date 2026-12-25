@@ -210,6 +210,14 @@ async function load(initialConfig) {
   byId("workspace").hidden = false;
   byId("account").textContent = data.email;
   workspaceID = data.workspace_id;
+  if (entering) {
+    for (const button of document.querySelectorAll("[data-free-prompt]")) {
+      button.dataset.standardPrompt ??= button.dataset.prompt;
+      button.dataset.standardLabel ??= button.lastChild.textContent;
+      button.dataset.prompt = data.free_account ? button.dataset.freePrompt : button.dataset.standardPrompt;
+      button.lastChild.textContent = data.free_account ? button.dataset.freeLabel : button.dataset.standardLabel;
+    }
+  }
   settings.load(data, entering);
   items("tasks", data.tasks, (task) => `${task.minutes} min · ${task.priority} priority · ${task.status}`, {
     label: (task) => task.status === "pending" ? "Complete" : "Reopen",
@@ -290,11 +298,15 @@ function revealPassword(show) {
 byId("reveal").onclick = () => revealPassword(byId("password").type === "password");
 let registering = false;
 let inviteRequired = false;
+let publicRegistration = false;
 function setRegistration(enabled) {
   registering = enabled;
   revealPassword(false);
   byId("password").placeholder = enabled ? "At least 12 characters" : "Enter your password";
   byId("auth-intro").textContent = enabled ? "Set up your personal workspace." : "Sign in to your Dave workspace.";
+  if (enabled && publicRegistration) {
+    byId("auth-intro").textContent = "Free browser voice, planning and built-in tools. Save your password. Free accounts don’t include cloud AI or email recovery.";
+  }
   byId("switch-copy").textContent = enabled ? "Already have an account?" : "New to Dave?";
   byId("forgot").hidden = enabled;
   const form = byId("auth");
@@ -325,7 +337,7 @@ function showRecovery() {
   byId("recovery-submit").textContent = change ? "Save new password" : "Send reset link";
   byId("recovery-help").textContent = change
     ? "Changing your password signs you out on all devices."
-    : "Enter your account email to request a link valid for 15 minutes.";
+    : "Enter your account email to request a link valid for 15 minutes. Email recovery isn’t available for free accounts.";
   (change ? form.elements.password : form.elements.email).focus();
 }
 function returnToLogin() {
@@ -436,6 +448,8 @@ byId("reload-workspace").onclick = () => location.reload();
 async function start() {
   const config = initialRead("/preview/config").then(settings => {
     inviteRequired = settings.invite_required;
+    publicRegistration = settings.public_registration === true;
+    if (registering) setRegistration(true);
     byId("auth-preview").hidden = !settings.temporary_storage;
     byId("temporary-preview").hidden = !settings.temporary_storage;
   });

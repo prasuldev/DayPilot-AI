@@ -1,0 +1,25 @@
+{
+  "id": "./",
+  "name": "Dave AI",
+  "short_name": "Dave",
+  "description": "Plan your day and use voice, tasks, reminders and personal memory.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#161329",
+  "theme_color": "#161329",
+  "icons": [
+    {
+      "src": "./assets/dave-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./assets/dave-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

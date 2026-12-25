@@ -6,7 +6,7 @@ import logging
 import secrets
 import time
 
-from fastapi import BackgroundTasks, Depends, HTTPException
+from fastapi import BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
@@ -30,11 +30,11 @@ def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
-def install_recovery(app, engine, database, base_url, passwords, throttle):
+def install_recovery(app, engine, database, base_url, passwords, throttle, password_slots, session_user):
     async def deliver(address):
         with Session(engine) as db:
             user = db.scalar(select(User).where(User.email == address))
-            if user is None:
+            if user is None or user.free:
                 return
             token = secrets.token_urlsafe(32)
             key = f'reset:{user.id}'
@@ -65,18 +65,21 @@ def install_recovery(app, engine, database, base_url, passwords, throttle):
 
 
     @app.post('/auth/forgot-password', status_code=202)
-    def forgot(data: Address, tasks: BackgroundTasks, db: Session = Depends(database)):
+    def forgot(data: Address, request: Request, tasks: BackgroundTasks, db: Session = Depends(database)):
         if not providers.configured('RESEND_API_KEY', 'DAVE_EMAIL_FROM'):
             raise HTTPException(503, 'Password reset email is unavailable. The email sender is not connected yet.')
-        throttle()
         address = data.email.casefold()
+        throttle(request, 'recovery', address)
+        caller = session_user(request, db)
+        if caller is not None and caller.free:
+            return {'accepted': True}
         limit(db, digest(address)[:32], 'recovery', 3)
         tasks.add_task(deliver, address)
         return {'accepted': True}
 
     @app.post('/auth/reset-password')
-    def reset(data: Reset, db: Session = Depends(database)):
-        throttle()
+    def reset(data: Reset, request: Request, db: Session = Depends(database)):
+        throttle(request, 'reset', data.token)
         key = db.scalar(delete(Challenge).where(
             Challenge.key.like('reset:%'), Challenge.value == digest(data.token),
             Challenge.expires > int(time.time())
@@ -86,7 +89,8 @@ def install_recovery(app, engine, database, base_url, passwords, throttle):
         user = db.get(User, int(key.split(':')[1]))
         if not user:
             raise HTTPException(400, 'Request a new reset email.')
-        user.password_hash = passwords.hash(data.password)
+        with password_slots:
+            user.password_hash = passwords.hash(data.password)
         db.execute(delete(LoginSession).where(LoginSession.user_id == user.id))
         db.commit()
         return {'changed': True}

@@ -147,3 +147,21 @@
   .settings-rail{gap:6px;padding:6px 16px 8px}
   #settings .settings-close{top:3px}
 }
+#settings-apps.free-apps > :not(#free-plan){display:none}
+#settings-apps #free-plan[hidden],[data-install-row][hidden],.install-dave[hidden]{display:none}
+.auth-brand .install-dave{
+  color:#faf7ff;background:#241b4399;border:1px solid #d6bcff66;
+  font-size:.9rem;font-weight:600;padding:9px 15px;border-radius:20px;
+  min-height:42px;cursor:pointer
+}
+.auth-brand .install-dave:hover{background:#433571}
+#install-help{width:min(430px,91vw);max-height:88dvh;padding:24px;margin:auto;border-radius:22px;background:#191728;color:#faf9ff;border:1px solid #4c416d;overflow:auto}
+#install-help::backdrop{background:#09061db8}
+#install-help form{display:grid;gap:18px}
+#install-help h2{font-size:1.48rem;line-height:1.18;letter-spacing:-.035em}
+#install-help p{color:#d6cfea;font-size:.98rem;line-height:1.5}
+#install-help strong{color:white}
+#install-help button{border-radius:12px;background:#7753e5;color:white;min-height:46px}
+@media(max-width:440px){
+  .auth-brand .install-dave{font-size:.84rem;padding:7px 12px;min-height:38px}
+}

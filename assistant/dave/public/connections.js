@@ -94,7 +94,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     el('action-review').close();
     if (action) await action();
   });
-  let useBrowser=false, aiReady=false, style='male';
+  let useBrowser=false, aiReady=false, style='male', freeAccount=false;
   let textConfigured=false, liveConfigured=false;
   let providers=[];
   const providerId=()=>preferences.get().provider || 'openai';
@@ -107,11 +107,11 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
       el('call-status').textContent='';
     }
     const basic=preferences.get().toolsOnly===true;
-    el('prompt').placeholder=basic?'Try a calculation or add a task…':'Ask Dave anything…';
+    el('prompt').placeholder=basic || freeAccount?'Try a calculation or add a task…':'Ask Dave anything…';
     const active=selectedAI();
     aiReady=(active?.configured ?? (providerId()==='openai' && textConfigured)) && !basic;
     useBrowser=basic || !liveConfigured || providerId()!=='openai';
-    el('ai-picker').textContent=basic?'Basic tools':aiReady?(active?.label || 'OpenAI GPT'):'Choose AI';
+    el('ai-picker').textContent=freeAccount?'Dave Free':basic?'Basic tools':aiReady?(active?.label || 'OpenAI GPT'):'Choose AI';
     el('voice-route-row').hidden=el('live-sample-row').hidden=useBrowser;
     if(useBrowser){
       stopLiveSample?.();
@@ -246,6 +246,9 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     const version=++statusVersion;
     const s = await api('/integrations/status');
     if(version!==statusVersion)return;
+    freeAccount=s.free_account===true;
+    el('free-plan').hidden=!freeAccount;
+    el('settings-apps').classList?.toggle('free-apps',freeAccount);
     textConfigured=!!s.available.ai;
     providers=s.ai_providers || [];
     liveConfigured=!!s.available.voice && !!s.email_verified;
@@ -305,6 +308,16 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     form.elements.reminder_channel.value = s.reminder_channel;
     form.elements.email_marketing.checked = s.email_marketing;
     form.elements.sms_marketing.checked = s.sms_marketing;
+    if(freeAccount){
+      el('connection-status').textContent='Dave Free · Browser reminders only. External services are off.';
+      el('voice-scope').textContent='Free browser voice. Your browser provider may process speech.';
+      el('google-status').textContent='Google connections are unavailable on this plan.';
+      el('phone-status').textContent='Mobile verification is unavailable on this plan.';
+    }
+    for(const option of (form.elements.reminder_channel.options || [])){
+      if(option.value!=='browser')option.disabled=freeAccount;
+    }
+    form.elements.email_marketing.disabled=form.elements.sms_marketing.disabled=freeAccount;
   }
   submit('answering',async data=>{
     await api('/reception','PUT',{calls:data.has('calls'),whatsapp:data.has('whatsapp')});
@@ -885,7 +898,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
           status.textContent='Thinking…';
           const search=wiki || fields.search.checked, memory=fields.memory.checked;
           const history=context.read(search,memory);
-          if(preferences.get().toolsOnly){
+          if(freeAccount || preferences.get().toolsOnly){
             const result=await api('/intelligence/ask','POST',{message:words,spoken:true,history,
               lookup_wikipedia:wiki,tools_only:true},request);
             if(request.aborted)return;
@@ -946,8 +959,8 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
         say(listReply(action.list,data));
       }catch(error){
         if(request.aborted)return;
-        if(error.status===502 || error.status===503){
-          if(preferences.get().toolsOnly)return say(error.message);
+        if([429,502,503,504].includes(error.status)){
+          if(freeAccount || preferences.get().toolsOnly)return say(error.message);
           const reason=providerId()==='openai' && /credits are exhausted|API billing|quota is unavailable/i.test(error.message)
             ? 'OpenAI credits are unavailable.' : 'I couldn’t get an AI reply.';
           return say(reason+' I can still read your tasks, check reminders or do a calculation.');
@@ -1015,6 +1028,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
       if(preferences.get().toolsOnly || useBrowser || route.value==='browser') return browserVoice(signal);
       const status=await api('/integrations/status','GET',undefined,signal);
       if(signal.aborted) return;
+      freeAccount=status.free_account===true;
       aiReady=!!status.available.ai;
       configureLookup();
       if(!status.available.voice || !status.email_verified) return browserVoice(signal);
@@ -1195,7 +1209,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     } catch(error) {
       if(signal.aborted)return;
       stopVoice();
-      offerVoiceChoice(error.message,[502,503,504].includes(error.status));
+      offerVoiceChoice(error.message,[429,502,503,504].includes(error.status));
       el('voice-call').textContent=error.name==='NotAllowedError'?'Retry microphone':'Retry call';
     }
   });
@@ -1246,7 +1260,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     liveInfo.textContent=el('preview-info').textContent='';
     for(const id of ['security-email','security-phone','app-google','app-mobile','app-line','app-model'])el(id).textContent='';
     el('mic-result').textContent='Six-second input check. No audio is saved or sent.';
-    textConfigured=liveConfigured=false;
+    textConfigured=liveConfigured=freeAccount=false;
     providers=[];
     useBrowser=false; aiReady=false; style='male'; stopVoice(); alarmed.clear(); pendingAction=null; pendingCancel=null;
     el('action-content').textContent='';

@@ -1,12 +1,13 @@
 """Private Dave workspace API. Run with uvicorn dave.app:create_app --factory."""
 
+import asyncio
 import hashlib
 import json
 import os
 import secrets
 import time
 from collections import deque
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -27,7 +28,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import ai_models
-from .db import Base, ChatTurn, Conversation, LoginSession, Memory, Personalization, Plan, Reminder, Task, TurnProvider, User
+from .db import Base, ChatTurn, Conversation, FreeAccount, LoginSession, Memory, Personalization, Plan, Reminder, Task, TurnProvider, User
 from .intelligence import IntelligenceUnavailable, ask_openai
 from .knowledge import LIVE, UNAVAILABLE, calculate, conversation_reply, local_answer, topic_for
 from .personalization import Profile, personalized_question, read_profile
@@ -149,20 +150,40 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
     if secure and not temporary_storage and not database_url.startswith("postgresql+psycopg://"):
         raise ValueError("Deployed workspaces require PostgreSQL.")
     invite_code = os.environ.get("DAVE_PREVIEW_INVITE", "")
-    if secure and len(invite_code) < 24:
+    # Only the existing mounted production site opens by default. Operators
+    # can return to invite-only without changing existing accounts' access.
+    public = not temporary_storage and os.getenv(
+        "DAVE_PUBLIC_REGISTRATION",
+        "1" if origin == "https://daypilot-ai-28fd.onrender.com" and mount_path == "/dave" else "0",
+    ) == "1"
+    if secure and not public and len(invite_code) < 24:
         raise ValueError("Hosted previews require a generated registration invite code.")
     engine = create_engine(database_url, pool_pre_ping=True)
-    recent_auth_attempts = deque()
+    recent_auth_attempts = {}
+    free_writes = {}
     limiter_lock = Lock()
+    password_slots = BoundedSemaphore(2)
 
-    def limit_auth_attempts():
+    def limit_auth_attempts(request, action, identity):
+        # Use the client supplied by the ASGI server, never arbitrary client headers.
+        address = request.client.host if request.client else "unknown"
         now = time.monotonic()
         with limiter_lock:
-            while recent_auth_attempts and recent_auth_attempts[0] <= now - 60:
-                recent_auth_attempts.popleft()
-            if len(recent_auth_attempts) >= 20:
-                raise HTTPException(429, "Too many authentication attempts. Try again shortly.")
-            recent_auth_attempts.append(now)
+            for key, queue in list(recent_auth_attempts.items()):
+                while queue and queue[0] <= now - 60:
+                    queue.popleft()
+                if not queue:
+                    del recent_auth_attempts[key]
+            for key, maximum in (
+                ((action, "all"), 60 if action == "register" else 240),
+                ((action, "client", address), 8 if action == "register" else 20),
+                ((action, "identity", token_digest(identity.casefold())), 8),
+            ):
+                window = recent_auth_attempts.setdefault(key, deque())
+                if len(window) >= maximum:
+                    raise HTTPException(429, "Too many attempts. Try again in a minute.",
+                                        headers={"Retry-After": "60"})
+                window.append(now)
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -182,6 +203,14 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
     @app.get("/")
     def index():
         return FileResponse(assets / "index.html")
+
+    @app.get("/manifest.webmanifest")
+    def manifest():
+        return FileResponse(assets / "manifest.webmanifest", media_type="application/manifest+json")
+
+    @app.get("/install-worker.js")
+    def install_worker():
+        return FileResponse(assets / "install-worker.js", media_type="text/javascript")
 
     @app.exception_handler(RequestValidationError)
     async def invalid_input(_request, _error):
@@ -209,17 +238,28 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
         response.headers["Referrer-Policy"] = "no-referrer"
         return response
 
-    def database() -> Iterator[Session]:
+    # Wait outside the sync worker pool. If all workers block acquiring a
+    # connection, even the requests holding connections cannot finish.
+    db_slots = asyncio.Semaphore(10)
+
+    async def request_slot():
+        async with db_slots:
+            yield
+
+    def database(_slot=Depends(request_slot)) -> Iterator[Session]:
         with Session(engine) as db:
             yield db
 
-    def current_user(request: Request, db: Session = Depends(database)) -> User:
+    def session_user(request, db):
         token = request.cookies.get(COOKIE)
-        user = db.scalar(
+        return db.scalar(
             select(User)
             .join(LoginSession, LoginSession.user_id == User.id)
             .where(LoginSession.token_hash == token_digest(token), LoginSession.expires > int(time.time()))
         ) if token and len(token) <= 64 else None
+
+    def current_user(request: Request, db: Session = Depends(database)) -> User:
+        user = session_user(request, db)
         if user is None:
             raise HTTPException(401, "Sign in to access your workspace.")
         # A different tab may have changed the session cookie since this tab loaded.
@@ -227,6 +267,20 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
         expected = request.headers.get("X-Dave-Workspace")
         if expected is not None and expected != str(user.id):
             raise HTTPException(409, "Your signed-in workspace changed. Refresh Dave before continuing.")
+        # Slow automated writes without metering reads or daily use of built-in tools.
+        if user.free and request.method in {"POST", "PUT", "PATCH"} and not request.url.path.endswith(
+            ("/intelligence/ask", "/memories/recall")
+        ):
+            now = time.monotonic()
+            with limiter_lock:
+                for key in list(free_writes):
+                    if free_writes[key][0] <= now:
+                        del free_writes[key]
+                end, count = free_writes.get(user.id, (now + 60, 0))
+                if count >= 120:
+                    raise HTTPException(429, "Too many changes. Try again in a minute.",
+                                        headers={"Retry-After": "60"})
+                free_writes[user.id] = (end, count + 1)
         return user
 
     def owned(model, record_id: int, user: User, db: Session):
@@ -246,7 +300,11 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
         response.set_cookie(COOKIE, token, max_age=SESSION_SECONDS, secure=secure, httponly=True, samesite="strict")
         return {"email": user.email}
 
-    def use_model(data):
+    def use_model(data, user):
+        if user.free:
+            if data.search_web:
+                raise HTTPException(403, "Free accounts can use Wikipedia for a public topic.")
+            return False
         if data.lookup_wikipedia or getattr(data, "tools_only", False):
             return False
         if data.provider != "openai":
@@ -297,6 +355,8 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
 
     @app.get("/preview/config")
     def preview_config():
+        if public:
+            return {"invite_required": False, "temporary_storage": False, "public_registration": True}
         return {"invite_required": bool(invite_code), "temporary_storage": temporary_storage}
 
     @app.get("/health")
@@ -306,10 +366,15 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
 
     @app.post("/auth/register", status_code=201)
     def register(data: Registration, request: Request, response: Response, db: Session = Depends(database)):
-        if invite_code and not secrets.compare_digest(data.invite_code.encode(), invite_code.encode()):
+        limit_auth_attempts(request, "register", data.email)
+        if not public and invite_code and not secrets.compare_digest(data.invite_code.encode(), invite_code.encode()):
             raise HTTPException(403, "A valid preview invite code is required.")
-        limit_auth_attempts()
-        user = User(email=data.email.casefold(), password_hash=PASSWORDS.hash(data.password))
+        if public:
+            limit(db, "public", "signup", 100, seconds=3600)
+        with password_slots:
+            user = User(email=data.email.casefold(), password_hash=PASSWORDS.hash(data.password))
+        if public:
+            user.free = FreeAccount()
         db.add(user)
         try:
             db.flush()
@@ -319,16 +384,18 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
 
     @app.post("/auth/login")
     def login(data: Credentials, request: Request, response: Response, db: Session = Depends(database)):
-        limit_auth_attempts()
+        limit_auth_attempts(request, "login", data.email)
         user = db.scalar(select(User).where(User.email == data.email.casefold()))
         try:
-            PASSWORDS.verify(user.password_hash if user else DUMMY_PASSWORD, data.password)
+            with password_slots:
+                PASSWORDS.verify(user.password_hash if user else DUMMY_PASSWORD, data.password)
         except VerifyMismatchError as error:
             raise HTTPException(401, "Invalid email or password.") from error
         if user is None:
             raise HTTPException(401, "Invalid email or password.")
         if PASSWORDS.check_needs_rehash(user.password_hash):
-            user.password_hash = PASSWORDS.hash(data.password)
+            with password_slots:
+                user.password_hash = PASSWORDS.hash(data.password)
         return issue_session(user, db, response, request.cookies.get(COOKIE))
 
     @app.post("/auth/logout")
@@ -393,6 +460,7 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
         return {
             "email": user.email,
             "workspace_id": str(user.id),
+            "free_account": bool(user.free),
             "profile": read_profile(db, user),
             "open_count": db.scalar(select(func.count()).select_from(Task).where(
                 Task.user_id == user.id, Task.status == "pending")),
@@ -430,6 +498,8 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
             raise HTTPException(422, str(error)) from error
         except OverflowError as error:
             raise HTTPException(422, "Choose dates within the supported range.") from error
+        if user.free and data.use_calendar:
+            raise HTTPException(403, "Choose a manual plan on your free account.")
         busy = await primary_busy(db, user, windows[0][0], windows[-1][1]) if data.use_calendar else ()
         tasks = list(db.scalars(select(Task).where(Task.user_id == user.id, Task.status == "pending")))
         result = allocate(tasks, windows, data.break_minutes, busy)
@@ -492,19 +562,25 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
         if data.history and (not (data.spoken or data.tools_only)
                              or sum(len(q) + len(a) for q, a in data.history) > 8000):
             raise HTTPException(422, "Invalid or oversized temporary history.")
-        limit(db, user.id, "ai", 60)
         if result := quick_reply(data, data.history):
             return result
         if data.tools_only and data.search_web:
             raise HTTPException(422, "Web search requires cloud AI. Choose Wikipedia for a public topic.")
-        if not use_model(data):
+        if not use_model(data, user):
+            if data.lookup_wikipedia:
+                limit(db, user.id, "wikipedia", 60)
+            if user.free:
+                data.tools_only = True
+            db.close()
             try:
                 return await local_answer(data, data.history)
             except IntelligenceUnavailable as error:
                 raise HTTPException(503, str(error)) from error
+        limit(db, user.id, "ai", 60)
         memory = context_notes(db, user, data)
         try:
             question = personalized_question(db, user, data.message, spoken=data.spoken)
+            db.close()
             return await ask_model(data, question, memory, data.history)
         except IntelligenceUnavailable as error:
             raise HTTPException(502, str(error)) from error
@@ -567,9 +643,14 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
             .order_by(ChatTurn.id.desc()).limit(6)
         ))
         history = [(turn.prompt, turn.answer) for turn in reversed(prior)]
-        limit(db, user.id, "ai", 60)
         quick = quick_reply(data, history)
-        cloud = not quick and use_model(data)
+        cloud = not quick and use_model(data, user)
+        if cloud:
+            limit(db, user.id, "ai", 60)
+        elif data.lookup_wikipedia:
+            limit(db, user.id, "wikipedia", 60)
+        elif user.free and not quick:
+            data = DirectQuestion(**data.model_dump(), tools_only=True)
         memory = context_notes(db, user, data) if cloud else []
         turn = ChatTurn(conversation_id=conversation.id, prompt=data.message,
                         route=TurnProvider(provider=data.provider, sent=cloud))
@@ -586,6 +667,7 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
                 result = quick
             elif cloud:
                 question = personalized_question(db, user, data.message)
+                db.close()
                 result = await ask_model(data, question, memory, history)
             else:
                 result = await local_answer(data, history)
@@ -610,6 +692,7 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
         return {label: db.scalar(select(func.count()).select_from(model))
                 for label, model in (("users", User), ("tasks", Task), ("plans", Plan), ("reminders", Reminder), ("conversations", Conversation), ("chat_turns", ChatTurn))}
 
-    install_recovery(app, engine, database, origin + mount_path, PASSWORDS, limit_auth_attempts)
+    install_recovery(app, engine, database, origin + mount_path, PASSWORDS, limit_auth_attempts,
+                     password_slots, session_user)
     install(app, database, current_user, origin + mount_path, mount_path)
     return app

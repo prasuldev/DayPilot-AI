@@ -5,14 +5,30 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="robots" content="noindex">
   <link rel="icon" href="./assets/mark.svg">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/dave-180.png">
+  <meta name="theme-color" content="#161329">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Dave">
   <title>dave.ai | Dave personal assistant</title>
   <link rel="stylesheet" href="./assets/workspace.css">
   <link rel="stylesheet" href="./assets/settings.css">
   <script type="module" src="./assets/workspace.js"></script>
+  <script type="module" src="./assets/install.js"></script>
 </head>
 <body>
 <main>
   <p id="notice" role="status" class="notice"></p>
+  <dialog id="install-help" aria-labelledby="install-title">
+    <form method="dialog">
+      <img src="./assets/mark.svg" width="42" height="42" alt="">
+      <h2 id="install-title">Add Dave to your home screen</h2>
+      <p><strong>iPhone or iPad</strong><br>Open Dave in Safari. Tap Share, then Add to Home Screen. Turn on Open as Web App if you see it, then tap Add.</p>
+      <p><strong>Android</strong><br>Open Dave in Chrome. Tap the menu, then Add to Home screen or Install app. Confirm the installation.</p>
+      <p>On a computer, use the install option in your browser if available. Dave needs a connection. Voice works while the app is open on supported browsers.</p>
+      <button autofocus>Done</button>
+    </form>
+  </dialog>
   <div id="startup" role="status">
     <p id="startup-message">Opening Dave…</p>
     <button type="button" id="reload-workspace" hidden>Try again</button>
@@ -20,6 +36,7 @@
   <div id="auth-shell" class="auth-shell" hidden>
     <header class="auth-brand">
       <strong class="brand"><img src="./assets/mark.svg" alt=""><span>dave<span class="dot-ai">.ai</span></span></strong>
+      <button type="button" class="install-dave" data-install>Install Dave</button>
     </header>
     <form id="auth" class="auth-card">
       <div class="auth-heading">
@@ -129,9 +146,9 @@
           <div class="shortcuts">
             <h2>Quick start</h2>
             <div class="suggestions">
-              <button type="button" data-prompt="Help me plan a focused workday. Ask me what I need to get done."><svg class="i i-spark" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9ZM19 2v6m-3-3h6"/></svg>Plan my day</button>
-              <button type="button" data-prompt="Help me break a project into clear, manageable steps."><svg class="i i-project" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5"/></svg>Break down a project</button>
-              <button type="button" data-prompt="Help me think through a decision. Ask for the options and what matters to me."><svg class="i i-idea" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 16q0-1-2-3a7 7 0 1 1 12 0q-2 2-2 3ZM9 19h6m-5 3h4"/></svg>Think through a decision</button>
+              <button type="button" data-free-label="Show my tasks" data-free-prompt="Show my tasks" data-prompt="Help me plan a focused workday. Ask me what I need to get done."><svg class="i i-spark" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9ZM19 2v6m-3-3h6"/></svg>Plan my day</button>
+              <button type="button" data-free-label="Reminder" data-free-prompt="Remind me to take a break in 30 minutes" data-prompt="Help me break a project into clear, manageable steps."><svg class="i i-project" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5"/></svg>Break down a project</button>
+              <button type="button" data-free-label="Calculate" data-free-prompt="What is 15% of 240?" data-prompt="Help me think through a decision. Ask for the options and what matters to me."><svg class="i i-idea" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 16q0-1-2-3a7 7 0 1 1 12 0q-2 2-2 3ZM9 19h6m-5 3h4"/></svg>Think through a decision</button>
             </div>
           </div>
         </div>
@@ -320,6 +337,7 @@
         <h3 id="settings-title" tabindex="-1">General</h3>
         <div id="settings-scroll">
           <section id="settings-general" aria-label="General">
+            <div class="setting-row" data-install-row><span>Install Dave<small>Open your workspace from your home screen.</small></span><button type="button" class="subtle" data-install>Install Dave</button></div>
             <label class="setting-row" data-keywords="theme dark light color">
               <span>Appearance</span>
               <select id="theme"><option>System</option><option>Light</option><option>Dark</option></select>
@@ -401,6 +419,11 @@
             <div class="setting-row"><span>Scheduled reminders</span><button class="subtle" data-manage="reminder">Manage</button></div>
           </section>
           <section id="settings-apps" hidden aria-label="Apps">
+            <div id="free-plan" class="ai-config" hidden>
+              <strong>Dave Free</strong>
+              <small>Use browser voice, calculations, tasks, plans and memory without a daily allowance. Select Wikipedia for a public lookup. Browser speech may be processed by your browser provider.</small>
+              <small>Cloud AI, connected accounts, email and SMS delivery are off. Save your password in a password manager. Email recovery is unavailable for this account.</small>
+            </div>
             <div class="ai-config">
               <label for="ai-choice">AI provider</label>
               <small id="app-model">Checking connection…</small>
