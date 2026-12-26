@@ -229,6 +229,16 @@ def create_app(database_url=None, *, origin=None, mount_path=""):
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
         )
+        if request.url.path.endswith("/assets/voice-pack.js"):
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'none'; connect-src https://cdn.jsdelivr.net https://huggingface.co https://*.hf.co; "
+                "frame-ancestors 'none'"
+            )
+        if request.url.path.endswith("/assets/local-asr.js"):
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'none'; script-src blob: 'wasm-unsafe-eval'; connect-src blob:; "
+                "worker-src 'none'; frame-ancestors 'none'"
+            )
         if request.url.path.endswith("/assets/neural.js"):
             response.headers["Content-Security-Policy"] = (
                 "default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://esm.sh https://cdn.jsdelivr.net; "

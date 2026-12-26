@@ -174,3 +174,9 @@ def test_phone_install_scoped_to_mounted_app(url):
         assert worker.status_code==200 and 'javascript' in worker.headers['content-type']
         assert 'caches.' not in worker.text and 'no-store' in worker.text
         assert c.get('/install-worker.js').status_code==404
+        download=c.get('/dave/assets/voice-pack.js').headers['content-security-policy']
+        local=c.get('/dave/assets/local-asr.js').headers['content-security-policy']
+        assert 'https://huggingface.co' in download and 'https://cdn.jsdelivr.net' in download
+        assert "default-src 'none'" in local and "connect-src blob:;" in local
+        assert "worker-src 'none'" in local and 'https:' not in local
+        assert 'wasm-unsafe-eval' not in c.get('/dave/?voice=talk').headers['content-security-policy']

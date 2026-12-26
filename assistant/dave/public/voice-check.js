@@ -5,7 +5,7 @@ export function voiceLaunch({search, hash}) {
   const params = new URLSearchParams(search);
   if (hash || params.has("unsubscribe")) return null;
   const selection = params.get("voice");
-  return selection === "free" || selection === "check" ? selection : null;
+  return ["free","check","talk"].includes(selection) ? selection : null;
 }
 
 export function voiceSupport(browser) {
@@ -17,8 +17,8 @@ export function voiceSupport(browser) {
   const apple = /iPhone|iPad|iPod/.test(nav.userAgent) || (nav.platform === "MacIntel" && nav.maxTouchPoints > 1);
   const guide = !secure ? "Open Dave over HTTPS to use voice."
     : speech ? "Continue, sign in if needed, then tap Talk to Dave and say “What time is it?”"
-    : home && apple ? "Open this link in Safari for voice chat. Here, tap the message box and use the keyboard mic."
-    : "Browser voice is unavailable here. Use the dictation key on your keyboard to compose a message.";
+    : capture ? "Tap Talk to Dave. Use keyboard dictation or download English to record short questions on this device."
+    : "Tap Talk to Dave, then use the keyboard mic or a saved voice note." + (home && apple ? " You can also try Safari." : "");
   return {capture, speech, guide};
 }
 

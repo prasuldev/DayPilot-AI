@@ -1,9 +1,9 @@
 import { setupChat } from "./chat.js";
-import { setupConnections } from "./connections.js?v=voice3";
+import { setupConnections } from "./connections.js?v=voice4";
 import { buildAgenda } from "./overview.js";
 import { setupSettings } from "./settings.js";
 import { devicePreferences } from "./preferences.js?v=voice3";
-import { voiceLaunch, showVoiceCheck } from "./voice-check.js?v=voice3";
+import { voiceLaunch, showVoiceCheck } from "./voice-check.js?v=voice4";
 import { planSource, setupPlanning, slotTime } from "./planning.js";
 import { readStartup } from "./startup.js";
 
@@ -13,7 +13,7 @@ let workspaceVersion = 0;
 let workspaceID, savedNotes = [];
 const voiceEntry = voiceLaunch(location);
 const preferences = devicePreferences({freeOnEntry:!!voiceEntry});
-const connections = setupConnections(api, run, submit, preferences);
+const connections = setupConnections(api, run, submit, preferences, voiceEntry === "talk");
 const chat = setupChat(api, run, preferences, connections);
 const settings = setupSettings(api, preferences, chat, connections);
 const resetPlanning = setupPlanning(api, submit, load);

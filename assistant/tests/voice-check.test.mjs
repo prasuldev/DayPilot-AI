@@ -5,7 +5,7 @@ import {devicePreferences} from "../dave/public/preferences.js";
 import {voiceLaunch, voiceSupport, showVoiceCheck} from "../dave/public/voice-check.js";
 
 test("only free voice links opt in and other account links keep their normal flows",()=>{
-  for (const mode of ["free","check"]) assert.equal(voiceLaunch({search:"?voice="+mode}),mode);
+  for (const mode of ["free","check","talk"]) assert.equal(voiceLaunch({search:"?voice="+mode}),mode);
   for (const search of ["","?voice=realtime","?voice=free&unsubscribe=1"]) assert.equal(voiceLaunch({search}),null);
   assert.equal(voiceLaunch({search:"?voice=check",hash:"#reset=sample"}),null);
 });
@@ -41,8 +41,9 @@ test("free voice survives sign-in and unrelated changes without changing the sav
 test("the iOS voice check distinguishes raw input from recognition and needs no WebRTC",()=>{
   const browser={navigator:{userAgent:"iPhone",standalone:true,mediaDevices:{getUserMedia(){}}}};
   assert.deepEqual([voiceSupport(browser).capture,voiceSupport(browser).speech],[true,false]);
-  assert.match(voiceSupport(browser).guide,/Safari/);
+  assert.match(voiceSupport(browser).guide,/download English/);
   delete browser.navigator.mediaDevices;
+  assert.match(voiceSupport(browser).guide,/keyboard mic.*Safari/);
   browser.webkitSpeechRecognition=class {};
   assert.deepEqual([voiceSupport(browser).capture,voiceSupport(browser).speech],[false,true]);
   browser.isSecureContext=false;
@@ -82,8 +83,10 @@ test("the diagnostic never auto-starts, releases a late simulated input, and clo
 test("fresh navigation versions the full voice import chain and includes every diagnostic control",()=>{
   const read=file=>readFileSync(new URL("../dave/public/"+file,import.meta.url),"utf8");
   const html=read("index.html"),entry=read("workspace.js"),connections=read("connections.js");
-  assert.ok(html.includes("workspace.js?v=voice3"));
-  for(const file of ["connections","voice-check","preferences"])assert.ok(entry.includes(file+".js?v=voice3"));
+  assert.ok(html.includes("workspace.js?v=voice4"));
+  for(const file of ["connections","voice-check"])assert.ok(entry.includes(file+".js?v=voice4"));
+  assert.ok(entry.includes("preferences.js?v=voice3"));
+  assert.ok(connections.includes("device-voice.js?v=voice4"));
   for(const file of ["sound-check","dictation"])assert.ok(connections.includes(file+".js?v=voice3"));
   for(const id of ["check-voice","check-result","check-meter","check-input","voice-guidance","capture-support","speech-support","enter-free"])
     assert.equal(html.split('id="'+id+'"').length,2);

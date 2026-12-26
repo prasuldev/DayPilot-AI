@@ -197,6 +197,15 @@ h3{font-size:1.09rem}
 #voice-note{color:var(--body);font-size:.87rem;line-height:1.4;overflow-wrap:anywhere;margin:0 auto 8px;text-align:center;max-height:16vh;overflow:auto}
 #voice-options{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-bottom:10px}
 #voice-options button{min-height:44px;padding:8px 12px;font-size:.82rem}
+#device-voice{display:grid;gap:10px;margin-top:10px}
+#device-voice label{color:var(--body);font-size:.94rem}
+.voice-entry,#local-voice-tools{display:flex;align-items:center;gap:8px}
+.voice-entry input{min-width:0;flex:1;font-size:16px}
+#device-voice button{min-height:44px;font-size:.86rem;padding:9px 12px}
+#local-voice-tools{flex-wrap:wrap}
+#local-voice-status{color:var(--muted);line-height:1.4}
+#voice-panel:has(#device-voice:not([hidden])){max-height:68dvh;overflow-y:auto}
+#voice-panel:has(#device-voice:not([hidden])) ~ #question{display:none}
 #call-status,#chat-status{color:var(--muted);font-size:.78rem;text-align:center;margin:10px auto 0;line-height:1.4;max-height:10vh;overflow:auto;overflow-wrap:anywhere}
 .history-wrap{text-align:center}
 .history-wrap:has([hidden]){display:none}

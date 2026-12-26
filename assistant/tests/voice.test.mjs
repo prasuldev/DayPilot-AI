@@ -449,6 +449,39 @@ async function homeScreen(t, {ipad=false, capture, peer=true, live=true, secure=
   return {el,events,prompt,calls,tap:()=>el('voice-call').onclick()};
 }
 
+test('iPhone with neither input API can ask a dictated question, hear the answer and replay it',async t=>{
+  const {el,tap,prompt,calls,events}=await homeScreen(t,{live:false});
+  const spoken=[];
+  window.speechSynthesis={cancel(){},resume(){},getVoices:()=>[{name:'Test',localService:true,lang:'en-US'}],
+    speak:u=>{spoken.push(u.text);u.onend();}};
+  window.SpeechSynthesisUtterance=class {constructor(text){this.text=text;}};
+  const field=el('voice-words');
+  field.focus=()=>{field.focused=true;};
+  field.blur=()=>{};
+  const started=tap();
+  assert.equal(field.focused,true);
+  await started;
+  assert.equal(el('voice-state').textContent,'Your turn');
+  assert.equal(el('device-voice').hidden,false);
+  field.value='What time is it?';field.oninput();
+  assert.equal(spoken.length,0);
+  el('ask-voice').onclick();
+  await settled();
+  assert.equal(spoken.length,1);
+  assert.match(el('voice-reply').textContent,/\d+:\d+/);
+  assert.equal(el('voice-repeat').hidden,false);
+  el('voice-repeat').onclick();
+  assert.equal(spoken.length,2);
+  assert.equal(spoken[0],spoken[1]);
+  assert.equal(prompt.value,'Keep my draft');
+  assert.deepEqual(calls,['/integrations/status']);
+  document.hidden=true;
+  events.visibilitychange();
+  assert.equal(el('device-voice').hidden,true);
+  assert.equal(el('voice-repeat').onclick,null);
+  assert.equal(el('voice-reply').textContent,'');
+});
+
 test('iPhone without audio capture opens an editable draft in the original tap, never starts a paid call',async t=>{
   const {el,prompt,calls,tap}=await homeScreen(t);
   const start=tap();

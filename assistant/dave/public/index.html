@@ -11,9 +11,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Dave">
   <title>dave.ai | Dave personal assistant</title>
-  <link rel="stylesheet" href="./assets/workspace.css?v=voice3">
+  <link rel="stylesheet" href="./assets/workspace.css?v=voice4">
   <link rel="stylesheet" href="./assets/settings.css">
-  <script type="module" src="./assets/workspace.js?v=voice3"></script>
+  <script type="module" src="./assets/workspace.js?v=voice4"></script>
   <script type="module" src="./assets/install.js"></script>
 </head>
 <body>
@@ -296,18 +296,35 @@
             <strong id="voice-state" role="status">Connecting</strong>
             <button id="voice-resume" type="button" hidden>Play call audio</button>
             <button id="voice-interrupt" type="button" hidden>Interrupt</button>
-            <button id="voice-type" type="button" class="subtle">Type instead</button>
+            <button id="voice-repeat" type="button" hidden>Play reply</button>
+            <button id="voice-alternate" type="button" class="subtle" hidden>More voice options</button>
+            <button id="voice-type" type="button" class="subtle">Back to chat</button>
           </div>
           <div class="voice-caption">
             <p id="voice-heard"></p>
             <p id="voice-reply"></p>
             <div id="voice-sources"></div>
           </div>
+          <section id="device-voice" hidden aria-label="Free voice input">
+            <label for="voice-words" id="voice-guide">Tap the mic on your keyboard, speak, then tap Ask Dave.</label>
+            <div class="voice-entry">
+              <input id="voice-words" type="text" maxlength="2000" autocomplete="off" placeholder="What time is it?" aria-label="Your question">
+              <button type="button" id="ask-voice" disabled>Ask Dave</button>
+            </div>
+            <div id="local-voice-tools" hidden>
+              <button type="button" class="subtle" id="speech-pack">Download English · 66 MB</button>
+              <button type="button" hidden id="speech-record">Record</button>
+              <button type="button" hidden class="subtle" id="speech-choose">Choose voice note</button>
+              <input hidden id="speech-file" type="file" accept="audio/*,.m4a,.wav,.mp3,.webm">
+            </div>
+            <small id="local-voice-status" role="status"></small>
+          </section>
         </div>
         <p id="voice-note" role="status" aria-atomic="true" hidden></p>
         <div id="voice-options" hidden>
           <button id="browser-once" type="button" aria-describedby="voice-note" hidden>Start browser voice</button>
           <button id="voice-keyboard" class="subtle" type="button" aria-describedby="voice-note">Use keyboard</button>
+          <button id="device-open" class="subtle" type="button">Ask by voice</button>
         </div>
         <form id="question" class="composer">
           <label class="sr-only" for="prompt">Message Dave</label>
