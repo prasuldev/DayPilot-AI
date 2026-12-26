@@ -4,20 +4,18 @@ import { useState } from "react";
 import { ArrowUpRight, Menu, X } from "lucide-react";
 
 const links = [
-  ["Home", "#home"], ["About", "#about"], ["AI & Innovation", "#innovation"],
-  ["Products", "#products"], ["Meet Dave", "#dave"],
+  ["About", "#about"], ["Projects", "#projects"], ["Approach", "#approach"],
 ];
 
 export function Brand() {
-  return <a href="#home" className="brand" aria-label="dave.ai home">
+  return <a href="#home" className="brand" aria-label="Prasul Dev home">
     <span className="brand-mark" aria-hidden="true" />
-    <span>dave<span className="brand-accent">.ai</span></span>
+    <span>PRASUL<span className="brand-accent">.DEV</span></span>
   </a>;
 }
 
 export function Header() {
   const [open, setOpen] = useState(false);
-
   return <header className="site-header">
     <div className="shell header-inner">
       <Brand />
@@ -33,26 +31,9 @@ export function Header() {
           }
         }}>
         {links.map(([label, href]) => <a key={href} href={href} onClick={() => setOpen(false)}>{label}</a>)}
-        <a href="https://daypilot-ai-28fd.onrender.com/dave/">Open Dave</a>
-        <a className="nav-contact" href="#contact" onClick={() => setOpen(false)}>Contact <ArrowUpRight size={15} aria-hidden="true" /></a>
+        <a href="https://github.com/prasuldev" target="_blank" rel="noreferrer">GitHub <ArrowUpRight size={14} /></a>
+        <a className="nav-contact" href="#contact" onClick={() => setOpen(false)}>Contact <ArrowUpRight size={15} /></a>
       </nav>
-      <div className="theme">
-        <label htmlFor="theme-select">Color theme</label>
-        <select id="theme-select"
-          ref={(select) => {
-            if (select) select.value = document.documentElement.dataset.theme ?? "system";
-          }}
-          onChange={(event) => {
-            const theme = event.currentTarget.value;
-            if (theme === "system") delete document.documentElement.dataset.theme;
-            else document.documentElement.dataset.theme = theme;
-            try { localStorage.setItem("dave-ai-theme", theme); } catch {}
-          }}>
-          <option value="system">System</option>
-          <option value="light">Light</option>
-          <option value="dark">Dark</option>
-        </select>
-      </div>
     </div>
   </header>;
 }
