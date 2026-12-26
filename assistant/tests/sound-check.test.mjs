@@ -37,6 +37,16 @@ for(const [amplitude,expected] of [[0,/No sound/],[0.002,/low input/],[0.1,/dete
   });
 }
 
+test("missing capture on a secure page offers keyboard dictation without blaming HTTPS",async()=>{
+  let message;
+  const check=secure=>microphoneCheck({secure,onStatus:text=>{message=text;}});
+  await check(true).toggle();
+  assert.match(message,/keyboard dictation/);
+  assert.doesNotMatch(message,/HTTPS/);
+  await check(false).toggle();
+  assert.match(message,/HTTPS/);
+});
+
 test("late permission releases the input even if the user cancelled first",async t=>{
   let allow;
   const f=fixture(t,1,()=>new Promise(resolve=>{allow=resolve;}));

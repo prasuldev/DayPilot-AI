@@ -7,18 +7,24 @@ const failures = {
   "language-not-supported": "Choose another speech language in Settings → Voice and try again.",
   "network": "The browser speech service couldn’t connect.",
   "aborted": "Dictation stopped. Tap the microphone to try again.",
+  "timeout": "Microphone start timed out. Check site permissions and try again.",
 };
 const errorNames = {
   NotAllowedError: "not-allowed", SecurityError: "not-allowed", NotReadableError: "audio-capture",
-  NotFoundError: "audio-capture", NetworkError: "network", AbortError: "aborted",
+  NotFoundError: "audio-capture", NetworkError: "network", AbortError: "aborted", NotSupportedError: "unsupported",
 };
 
-export function setupDictation({button, prompt, status, locale, beforeStart, canWrite, browser = window}) {
+export function setupDictation({button, prompt, status, locale, beforeStart, canWrite, choices, browser = window}) {
   let session;
-  const windows = /Win/i.test(browser.navigator?.userAgentData?.platform || browser.navigator?.platform || "");
+  const nav = browser.navigator || {};
+  const appleMobile = /iPhone|iPad|iPod/.test([nav.platform,nav.userAgent].join(" ")) ||
+    (nav.platform === "MacIntel" && nav.maxTouchPoints > 1);
+  const windows = !appleMobile && /Win/i.test(nav.userAgentData?.platform || nav.platform || "");
+  const home = nav.standalone === true || browser.matchMedia?.("(display-mode: standalone)")?.matches;
   const alternative = windows
     ? "Click the message box and press Win + H for Windows online voice typing."
-    : "Try the dictation key on your keyboard.";
+    : "Tap the keyboard mic, speak, then tap Send.";
+  const safari = appleMobile && home ? " For voice chat, try Dave in Safari." : "";
   const show = text => {
     status.textContent = text;
     status.hidden = !text;
@@ -41,14 +47,45 @@ export function setupDictation({button, prompt, status, locale, beforeStart, can
     const s = session;
     session = null;
     if (s) release(s);
+    if (choices) {
+      choices.panel.hidden = choices.speech.hidden = true;
+      choices.speech.onclick = choices.keyboard.onclick = null;
+    }
     toggle(false);
     show(text);
+  }
+  // Keep focus in the tap handler. iOS may ignore keyboard requests after an await.
+  function offerInput(reason, {startSpeech, focus = false} = {}) {
+    cancel();
+    if (!canWrite()) return;
+    const tip = reason + " " + alternative + safari;
+    const keyboard = () => {
+      if (!canWrite()) return;
+      cancel(tip);
+      prompt.focus();
+    };
+    if (!choices) return keyboard();
+    show(startSpeech ? reason + " Your browser may process speech." : tip);
+    choices.panel.hidden = false;
+    choices.speech.hidden = !startSpeech;
+    choices.speech.onclick = startSpeech || null;
+    choices.keyboard.onclick = keyboard;
+    if (focus) prompt.focus();
   }
   function fail(s, code) {
     if (s !== session) return;
     const fallback = ["network", "service-not-allowed", "unsupported"].includes(code);
     const reason = code === "unsupported" ? "Speech recognition is unavailable here." :
       failures[code] || "Couldn’t start dictation. Try the microphone again.";
+    if (appleMobile && (fallback || ["not-allowed", "audio-capture", "timeout", "aborted"].includes(code))) {
+      const message = ({
+        "not-allowed":"Microphone access is blocked.",
+        "service-not-allowed":"Speech recognition is blocked.",
+        "audio-capture":"Can’t access the microphone.",
+        "aborted":"Dictation stopped.",
+      })[code] || reason;
+      return offerInput(message, {focus:code === "unsupported"});
+    }
     cancel(fallback ? reason + " " + alternative : reason);
     if (fallback && windows && canWrite()) prompt.focus();
   }
@@ -117,7 +154,11 @@ export function setupDictation({button, prompt, status, locale, beforeStart, can
         else show("Hearing… " + words);
       };
       input.onnomatch = () => { if (current()) fail(s, "no-speech"); };
-      input.onend = () => { if (current()) finish(s, true); };
+      input.onend = () => {
+        if (!current()) return;
+        if (appleMobile && !s.listening && !s.text) return fail(s, "unsupported");
+        finish(s, true);
+      };
       input.onerror = ({error}) => {
         if (!current()) return;
         if (s.text && ["network", "no-speech", "aborted"].includes(error)) return finish(s, true);
@@ -127,7 +168,7 @@ export function setupDictation({button, prompt, status, locale, beforeStart, can
         } else fail(s, error);
       };
       show(local ? "Starting on-device dictation…" : "Starting dictation… Allow microphone access if prompted.");
-      deadline(s, 15000, () => cancel("Microphone start timed out. Check site permissions and try again."));
+      deadline(s, 15000, () => fail(s, "timeout"));
       input.start();
     } catch (error) {
       fail(s, errorNames[error.name]);
@@ -146,10 +187,11 @@ export function setupDictation({button, prompt, status, locale, beforeStart, can
       return;
     }
     if (button.disabled || !canWrite()) return;
-    const Recognition = browser.SpeechRecognition || browser.webkitSpeechRecognition;
-    if (!Recognition) return fail(session, "unsupported");
     if (browser.isSecureContext === false) return show("Open Dave on HTTPS or localhost to use the microphone.");
     beforeStart();
+    cancel();
+    const Recognition = browser.SpeechRecognition || browser.webkitSpeechRecognition;
+    if (!Recognition) return fail(session, "unsupported");
     session = {draft:prompt.value, lang:locale(), text:""};
     toggle(true);
     listen(session, Recognition);
@@ -157,5 +199,5 @@ export function setupDictation({button, prompt, status, locale, beforeStart, can
   prompt.addEventListener("input", () => {
     if (session || !status.hidden) cancel();
   });
-  return {cancel, active:() => !!session};
+  return {cancel, offerInput, appleMobile, active:() => !!session};
 }

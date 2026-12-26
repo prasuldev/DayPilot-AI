@@ -413,6 +413,125 @@ test('no speech support offers typing without opening the microphone', async()=>
   assert.equal(el('voice-call')['aria-pressed'],'false');
 });
 
+async function homeScreen(t, {ipad=false, capture, peer=true, live=true, secure=true}={}) {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const el=fixture(), calls=[], events={};
+  const nav=ipad ? {platform:'MacIntel',maxTouchPoints:5}
+    : {platform:'iPhone',standalone:true,userAgentData:{platform:'Windows'}};
+  if(capture)nav.mediaDevices={getUserMedia:capture};
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+  Object.defineProperty(globalThis,'navigator',{configurable:true,value:nav});
+  t.after(()=>{
+    if(previous)Object.defineProperty(globalThis,'navigator',previous);
+    else delete globalThis.navigator;
+  });
+  window.navigator=nav;
+  window.matchMedia=query=>({matches:ipad && query==='(display-mode: standalone)'});
+  window.isSecureContext=secure;
+  if(!peer)delete window.RTCPeerConnection;
+  document.addEventListener=(type,fn)=>{events[type]=fn;};
+  const prompt=el('prompt');
+  prompt.focus=()=>{prompt.focused=true;};
+  prompt.value='Keep my draft';
+  el('phone-verify').reset=()=>{};
+  el('voice-route').value='realtime';
+  el('answering').elements={calls:{},whatsapp:{}};
+  el('answering').querySelector=()=>({});
+  el('preferences').elements={reminder_channel:{},email_marketing:{},sms_marketing:{}};
+  el('question').elements={search:{checked:false},memory:{checked:false}};
+  const connections=setupConnections(async path=>{
+    calls.push(path);
+    assert.equal(path,'/integrations/status');
+    return {email_verified:true,available:{voice:live},reception:{},free_account:!live};
+  },fn=>fn,()=>{});
+  await connections.load();
+  return {el,events,prompt,calls,tap:()=>el('voice-call').onclick()};
+}
+
+test('iPhone without audio capture opens an editable draft in the original tap, never starts a paid call',async t=>{
+  const {el,prompt,calls,tap}=await homeScreen(t);
+  const start=tap();
+  assert.equal(prompt.focused,true);
+  await start;
+  assert.match(el('voice-note').textContent,/keyboard mic.*Safari/);
+  assert.doesNotMatch(el('voice-note').textContent,/HTTPS|Windows/);
+  assert.equal(el('voice-options').hidden,false);
+  assert.equal(el('browser-once').hidden,true);
+  assert.equal(el('voice-call')['aria-pressed'],'false');
+  assert.equal(el('voice-panel').hidden,true);
+  assert.equal(prompt.value,'Keep my draft');
+  assert.deepEqual(calls,['/integrations/status']);
+});
+
+test('iPad without WebRTC starts speech only on a new tap and keeps the selected route',async t=>{
+  let captures=0, input;
+  const {el,prompt,calls,tap}=await homeScreen(t,{ipad:true,peer:false,capture(){captures++;}});
+  window.webkitSpeechRecognition=class {
+    start(){input=this;this.onstart();}
+    abort(){this.stopped=true;}
+  };
+  await tap();
+  assert.equal(input,undefined);
+  assert.equal(el('browser-once').hidden,false);
+  assert.match(el('voice-note').textContent,/browser may process/);
+  await el('browser-once').onclick();
+  assert.equal(el('voice-options').hidden,true);
+  assert.equal(el('voice-state').textContent,'Listening');
+  assert.equal(el('voice-route').value,'realtime');
+  input.onerror({error:'service-not-allowed'});
+  assert.equal(input.stopped,true);
+  assert.equal(el('browser-once').hidden,true);
+  assert.match(el('voice-note').textContent,/keyboard mic.*Safari/);
+  assert.equal(el('dictate').disabled,false);
+  prompt.focused=false;
+  el('voice-keyboard').onclick();
+  assert.equal(prompt.focused,true);
+  assert.equal(prompt.value,'Keep my draft');
+  assert.equal(captures,0);
+  assert.deepEqual(calls,['/integrations/status']);
+});
+
+test('iOS free browser voice exits on a silent launch and clears fallback controls when hidden',async t=>{
+  const {el,tap,events,calls}=await homeScreen(t,{live:false});
+  let starts=0;
+  window.webkitSpeechRecognition=class {
+    start(){starts++;this.onend();}
+    abort(){}
+  };
+  await tap();
+  t.mock.timers.tick(30000);
+  assert.equal(starts,1);
+  assert.equal(el('voice-options').hidden,false);
+  assert.equal(el('dictate').disabled,false);
+  document.hidden=true;
+  events.visibilitychange();
+  assert.equal(el('voice-options').hidden,true);
+  assert.equal(el('voice-keyboard').onclick,null);
+  assert.equal(el('browser-once').onclick,null);
+  assert.deepEqual(calls,['/integrations/status']);
+});
+
+test('iOS capture denial does not start recognition through a different permission',async t=>{
+  let starts=0;
+  const {el,calls,tap}=await homeScreen(t,{capture:async()=>{throw new DOMException('No','NotAllowedError');}});
+  window.webkitSpeechRecognition=class {start(){starts++;}};
+  await tap();
+  t.mock.timers.tick(30000);
+  assert.equal(starts,0);
+  assert.equal(el('browser-once').hidden,true);
+  assert.match(el('voice-note').textContent,/microphone access/);
+  assert.equal(el('voice-call')['aria-pressed'],'false');
+  assert.deepEqual(calls,['/integrations/status','/integrations/status']);
+});
+
+test('insecure pages still require HTTPS and never start speech',async t=>{
+  const {el,tap,prompt}=await homeScreen(t,{secure:false});
+  await tap();
+  assert.match(el('call-status').textContent,/HTTPS/);
+  assert.equal(el('voice-options').hidden,true);
+  assert.ok(!prompt.focused);
+});
+
 test('realtime interruption, approval, replay and disconnect respect call boundaries',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   const el=fixture(), sent=[], writes=[];

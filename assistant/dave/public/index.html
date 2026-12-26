@@ -287,6 +287,11 @@
             <div id="voice-sources"></div>
           </div>
         </div>
+        <p id="voice-note" role="status" aria-atomic="true" hidden></p>
+        <div id="voice-options" hidden>
+          <button id="browser-once" type="button" aria-describedby="voice-note" hidden>Start browser voice</button>
+          <button id="voice-keyboard" class="subtle" type="button" aria-describedby="voice-note">Use keyboard</button>
+        </div>
         <form id="question" class="composer">
           <label class="sr-only" for="prompt">Message Dave</label>
           <textarea id="prompt" name="message" placeholder="Ask Dave anything…" maxlength="4000" required rows="2"></textarea>
@@ -304,7 +309,6 @@
         <p id="chat-status" role="status"></p>
         <p id="call-status" role="status"></p>
         <button type="button" class="subtle" id="switch-browser" hidden>Use browser voice</button><audio id="voice-audio" autoplay></audio>
-        <p id="voice-note" role="status" aria-atomic="true" hidden></p>
       </footer>
     </div>
 

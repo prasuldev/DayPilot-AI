@@ -1,5 +1,5 @@
 // Measure a short, local input level. Never route the microphone to an output or a recorder.
-export function microphoneCheck({onLevel, onStatus, devices, Audio}) {
+export function microphoneCheck({onLevel, onStatus, devices, Audio, secure = true}) {
   let active;
   function stop(text = "Microphone check stopped.") {
     const test = active;
@@ -16,8 +16,10 @@ export function microphoneCheck({onLevel, onStatus, devices, Audio}) {
 
   async function toggle() {
     if (active) return stop();
-    if (!devices?.getUserMedia || !Audio) {
-      onStatus("Microphone testing needs a supported browser on HTTPS or localhost.", false);
+    if (!secure || !devices?.getUserMedia || !Audio) {
+      onStatus(secure
+        ? "This app can’t run the microphone test here. Open Dave in your browser or use keyboard dictation in chat."
+        : "Open Dave on HTTPS or localhost to test the microphone.", false);
       return;
     }
     const test = active = {};

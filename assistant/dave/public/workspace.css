@@ -194,7 +194,9 @@ h3{font-size:1.09rem}
 #dictate[aria-pressed=true] svg{display:none}
 #dictate[aria-pressed=true]::after{content:"";width:13px;height:13px;border-radius:3px;background:currentColor}
 .composer:has(#dictate[aria-pressed=true]){border-color:var(--primary);box-shadow:0 0 0 3px #9876ec16}
-#voice-note{color:var(--body);font-size:.87rem;line-height:1.4;overflow-wrap:anywhere;margin:8px auto 0;text-align:center;max-height:16vh;overflow:auto}
+#voice-note{color:var(--body);font-size:.87rem;line-height:1.4;overflow-wrap:anywhere;margin:0 auto 8px;text-align:center;max-height:16vh;overflow:auto}
+#voice-options{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-bottom:10px}
+#voice-options button{min-height:44px;padding:8px 12px;font-size:.82rem}
 #call-status,#chat-status{color:var(--muted);font-size:.78rem;text-align:center;margin:10px auto 0;line-height:1.4;max-height:10vh;overflow:auto;overflow-wrap:anywhere}
 .history-wrap{text-align:center}
 .history-wrap:has([hidden]){display:none}

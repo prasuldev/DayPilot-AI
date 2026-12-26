@@ -154,9 +154,26 @@ test("unsupported browsers still show an actionable dictation button",t=>{
 test("unsupported phone browsers point to keyboard dictation",t=>{
   const f=fixture(t,"iPhone");
   delete f.browser.webkitSpeechRecognition;
+  f.prompt.value="Existing text";
   f.click();
   assert.match(f.status.textContent,/keyboard/);
+  assert.equal(f.prompt.focused,true);
+  assert.equal(f.prompt.value,"Existing text");
+  f.prompt.dispatchEvent(new Event("input"));
+  assert.equal(f.status.hidden,true);
   assert.equal(f.instances.length,0);
+});
+
+test("iPhone dictation handles a recognizer that ends immediately without hearing speech",t=>{
+  const f=fixture(t,"iPhone");
+  f.click();
+  const late=f.mic().onresult;
+  f.mic().onend();
+  late({results:[part("late words")]});
+  assert.equal(f.state.active(),false);
+  assert.equal(f.prompt.value,"");
+  assert.match(f.status.textContent,/keyboard mic/);
+  assert.equal(f.instances.length,1);
 });
 
 test("start exceptions, secure contexts, and full drafts are handled without losing text",t=>{

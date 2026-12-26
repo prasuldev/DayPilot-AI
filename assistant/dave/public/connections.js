@@ -10,6 +10,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
   let peer, stream, timeout, audioContext;
   const micCheck=microphoneCheck({
     devices:globalThis.navigator?.mediaDevices,
+    secure:window.isSecureContext,
     Audio:window.AudioContext || window.webkitAudioContext,
     onLevel:value=>{el('mic-level').value=value;},
     onStatus:(text,active)=>{
@@ -20,6 +21,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
   });
   const dictation=setupDictation({
     button:el('dictate'), prompt:el('prompt'), status:el('voice-note'),
+    choices:{panel:el('voice-options'),speech:el('browser-once'),keyboard:el('voice-keyboard')},
     locale:()=>preferences.get().locale,
     canWrite:()=>!call && !document.hidden && !el('workspace').hidden,
     beforeStart(){
@@ -258,7 +260,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     el('security-phone').textContent=el('app-mobile').textContent=s.phone_verified?'Verified':s.phone_verification_pending?'Code pending':'Not verified';
     el('app-line').textContent=s.reception.ready?
       'Calls '+(s.reception.calls?'on':'off')+' · WhatsApp '+(s.reception.whatsapp?'on':'off'):'No active line';
-    if(!call && useBrowser && !el('call-status').textContent) el('call-status').textContent=preferences.get().toolsOnly
+    if(!call && useBrowser && el('voice-note').hidden && !el('call-status').textContent) el('call-status').textContent=preferences.get().toolsOnly
       ? 'Basic tools · Your browser may process speech.'
       : 'Browser voice · Dave listens after each reply. Your browser provider may process speech.';
     el('connection-status').textContent = `Email ${s.email_verified ? 'verified' : 'not verified'} · Mobile ${s.phone_verified ? 'verified' : 'not verified'} · Google ${s.google_connected ? 'connected' : 'not connected'}. Available: ${Object.entries(s.available).filter(([,v]) => v).map(([k]) => k).join(', ') || 'No external providers connected yet'}.`;
@@ -711,10 +713,20 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
       reason=>finish(reason||'Check site sound permissions and installed English voices.'));
   };
   let setBrowserMuted, refreshRealtime;
+  function voiceOptionsForDevice(reason, allowSpeech=false){
+    stopVoice();
+    // Switching providers requires a separate tap. Do not persist a new route.
+    const speech=allowSpeech && (window.SpeechRecognition || window.webkitSpeechRecognition);
+    dictation.offerInput(reason, {
+      focus:!speech,
+      startSpeech:speech ? run(()=>startVoice(true)) : null
+    });
+  }
   function browserVoice(signal) {
     const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
     const status=el('call-status'), button=el('voice-call');
     if(!Recognition) {
+      if(dictation.appleMobile)return voiceOptionsForDevice('Browser voice is unavailable here.');
       stopVoice();
       status.textContent='Speech recognition is unavailable here. Type your question or use a browser with speech support.';
       el('prompt').focus();
@@ -741,6 +753,11 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
       stopVoice();
       status.textContent=message;
     }
+    function speechFailed(message){
+      if(signal.aborted)return;
+      if(dictation.appleMobile)return voiceOptionsForDevice(message);
+      finish(message);
+    }
     const limit=setTimeout(()=>finish('Voice chat ended after 10 minutes.'),600000);
     signal.addEventListener('abort',()=>{
       clearTimeout(limit);
@@ -754,7 +771,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
       if(signal.aborted || replying || muted)return;
       phase('Starting');
       retries=networkErrors=0;
-      deadline=setTimeout(()=>finish('No speech for 30 seconds. Start voice chat to try again.'),30000);
+      deadline=setTimeout(()=>speechFailed('No speech for 30 seconds. Start voice chat to try again.'),30000);
       if(delay)retryTimer=setTimeout(listen,delay);
       else listen();
     }
@@ -795,13 +812,16 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
         input.lang=preferences.get().locale;
         if(local)input.processLocally=true;
         const active=()=>mic===input && !signal.aborted;
+        let started=false;
         input.onstart=()=>{
           if(!active())return;
+          started=true;
           phase('Listening');
           const lead=local?'Listening on this device…':'Listening…';
           status.textContent=lead+' '+(previous ? 'Ask a follow-up or say “Repeat that”.' : 'Try “Read my tasks” or ask a question.');
         };
         input.onend=()=>{
+          if(active() && !started && dictation.appleMobile)return speechFailed('Browser voice could not start.');
           if(active())retry('Waiting for speech…');
         };
         input.onerror=async ({error})=>{
@@ -819,11 +839,11 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
             if(active())retry(local?'Switching to on-device speech…':'Reconnecting to browser speech…');
             return;
           }
-          finish(({
+          speechFailed(({
             'not-allowed':'Microphone blocked. Allow microphone access for Dave and try again.',
-            'service-not-allowed':'Speech recognition is blocked. Open Dave directly in Chrome or Safari.',
+            'service-not-allowed':dictation.appleMobile?'Speech recognition is blocked.':'Speech recognition is blocked. Open Dave directly in Chrome or Safari.',
             'audio-capture':'No microphone available. Check the input device and microphone permissions.',
-            'network':'Speech recognition could not connect. Check your microphone in Settings, then try a direct Chrome connection or type instead.'
+            'network':dictation.appleMobile?'Speech recognition could not connect.':'Speech recognition could not connect. Check your microphone in Settings, then try a direct Chrome connection or type instead.'
           })[error]||'Speech recognition stopped: '+error);
         };
         input.onresult=event=>{
@@ -845,7 +865,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
         input.start();
       }catch(error){
         if(error.name==='InvalidStateError' && retries<2)return retry('Restarting microphone…');
-        finish('Could not start speech recognition. '+error.message);
+        speechFailed('Could not start speech recognition. '+error.message);
       }
     }
     function say(message, sources=[]){
@@ -1003,7 +1023,9 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     updateVoiceButton();
     el('call-status').textContent='';
   }
-  el('voice-call').onclick=run(async()=>{
+  el('voice-call').onclick=run(()=>startVoice(false));
+  async function startVoice(browserOnce){
+    if(document.hidden || el('workspace').hidden)return;
     stopLiveSample?.();
     micCheck.stop();
     if(call) { stopVoice(); el('call-status').textContent='Microphone stopped.'; return; }
@@ -1012,6 +1034,17 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     playback++;
     silence();
     window.speechSynthesis?.cancel();
+    switchBrowser.hidden=true;
+    if(window.isSecureContext===false){
+      el('call-status').textContent='Open Dave on HTTPS or localhost to use voice.';
+      return;
+    }
+    const browser=browserOnce || preferences.get().toolsOnly || useBrowser || route.value==='browser';
+    const canCall=!!(globalThis.navigator?.mediaDevices?.getUserMedia && window.RTCPeerConnection);
+    // Check before awaiting the account refresh so a keyboard can open in the original tap.
+    if(!browser && !canCall && (liveConfigured || dictation.appleMobile)){
+      return voiceOptionsForDevice('Live calls are unavailable here.',true);
+    }
     const attempt = call = new AbortController();
     phase('Connecting');
     const {signal} = attempt;
@@ -1021,11 +1054,10 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
       dictate.disabled=false;
       dictate.hidden=wasHidden;
     },{once:true});
-    switchBrowser.hidden=true;
     el('voice-call').textContent='Cancel call';
     el('call-status').textContent='Connecting voice…';
     try {
-      if(preferences.get().toolsOnly || useBrowser || route.value==='browser') return browserVoice(signal);
+      if(browser) return browserVoice(signal);
       const status=await api('/integrations/status','GET',undefined,signal);
       if(signal.aborted) return;
       freeAccount=status.free_account===true;
@@ -1033,7 +1065,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
       configureLookup();
       if(!status.available.voice || !status.email_verified) return browserVoice(signal);
 
-      if(!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) throw new Error('Voice needs a supported browser on HTTPS.');
+      if(!canCall)return voiceOptionsForDevice('Live calls are unavailable here.',true);
       const input=await navigator.mediaDevices.getUserMedia({audio:true});
       if(signal.aborted) { input.getTracks().forEach(track=>track.stop()); return; }
       stream=input;
@@ -1208,11 +1240,15 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
       timeout=setTimeout(stopVoice,10*60*1000);
     } catch(error) {
       if(signal.aborted)return;
+      if(!peer && error.name==='NotSupportedError')return voiceOptionsForDevice('Live calls are unavailable here.',true);
+      if(!peer && dictation.appleMobile && ['NotAllowedError','SecurityError','NotReadableError','NotFoundError'].includes(error.name)){
+        return voiceOptionsForDevice('Check microphone access for Dave.');
+      }
       stopVoice();
       offerVoiceChoice(error.message,[429,502,503,504].includes(error.status));
       el('voice-call').textContent=error.name==='NotAllowedError'?'Retry microphone':'Retry call';
     }
-  });
+  }
   function alarmLabel(){
     const armed=audioContext?.state==='running';
     el('settings-alarm').textContent=armed?'Disable sound':'Enable sound';
