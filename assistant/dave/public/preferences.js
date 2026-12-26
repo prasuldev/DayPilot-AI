@@ -21,19 +21,27 @@ export function normalize(raw) {
   };
 }
 
-export function devicePreferences() {
+export function devicePreferences({freeOnEntry = false} = {}) {
   let key;
   let values = normalize();
+  let temporaryBasic = false;
   return {
-    get: () => values,
+    get: () => temporaryBasic ? {...values, toolsOnly:true} : values,
+    // Do not persist a voice recovery choice, even if other preferences change.
+    useFreeTools() { temporaryBasic = true; },
+    usingFreeTools: () => temporaryBasic,
     load(account) {
-      key = account ? "dave.device." + account : null;
+      const next = account ? "dave.device." + account : null;
+      if (next !== key) temporaryBasic = !!next && freeOnEntry;
+      if (next) freeOnEntry = false;
+      key = next;
       let raw;
       try { if (key) raw = JSON.parse(localStorage.getItem(key)); } catch {}
       values = normalize(raw);
     },
     update(changes) {
       if (!key) return false;
+      if (typeof changes.toolsOnly === "boolean") temporaryBasic = false;
       values = normalize({...values, ...changes});
       try {
         localStorage.setItem(key, JSON.stringify(values));

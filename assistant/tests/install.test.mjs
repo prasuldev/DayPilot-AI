@@ -43,11 +43,11 @@ test("menu guidance works without an install event and iOS standalone hides it",
 
 test("worker ignores private APIs and only offers a no-store reconnect page offline",async()=>{
   const scope="https://example.org/dave/";
-  let handler;
+  let handler,cache;
   const script=readFileSync(new URL("../dave/public/install-worker.js",import.meta.url),"utf8");
   vm.runInNewContext(script,{
     self:{registration:{scope},addEventListener:(_,fn)=>{handler=fn;}},
-    URL,Response,fetch:async()=>{throw Error("offline");},
+    URL,Response,fetch:async(_,options)=>{cache=options.cache;throw Error("offline");},
   });
   let response;
   const probe=(url,mode="navigate",method="GET")=>handler({
@@ -60,6 +60,7 @@ test("worker ignores private APIs and only offers a no-store reconnect page offl
   assert.equal(response,undefined);
   probe(scope);
   const page=await response;
+  assert.equal(cache,"no-store");
   assert.equal(page.status,503);
   assert.equal(page.headers.get("cache-control"),"no-store");
   assert.match(await page.text(),/Reconnect/);

@@ -1,8 +1,9 @@
 import { setupChat } from "./chat.js";
-import { setupConnections } from "./connections.js";
+import { setupConnections } from "./connections.js?v=voice3";
 import { buildAgenda } from "./overview.js";
 import { setupSettings } from "./settings.js";
-import { devicePreferences } from "./preferences.js";
+import { devicePreferences } from "./preferences.js?v=voice3";
+import { voiceLaunch, showVoiceCheck } from "./voice-check.js?v=voice3";
 import { planSource, setupPlanning, slotTime } from "./planning.js";
 import { readStartup } from "./startup.js";
 
@@ -10,7 +11,8 @@ const byId = (id) => document.getElementById(id);
 const notice = byId("notice");
 let workspaceVersion = 0;
 let workspaceID, savedNotes = [];
-const preferences = devicePreferences();
+const voiceEntry = voiceLaunch(location);
+const preferences = devicePreferences({freeOnEntry:!!voiceEntry});
 const connections = setupConnections(api, run, submit, preferences);
 const chat = setupChat(api, run, preferences, connections);
 const settings = setupSettings(api, preferences, chat, connections);
@@ -446,6 +448,7 @@ const initialRead = path => readStartup(path, api, () => {
 });
 byId("reload-workspace").onclick = () => location.reload();
 async function start() {
+  if (voiceEntry === "check") await showVoiceCheck();
   const config = initialRead("/preview/config").then(settings => {
     inviteRequired = settings.invite_required;
     publicRegistration = settings.public_registration === true;

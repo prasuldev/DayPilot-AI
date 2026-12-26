@@ -274,6 +274,16 @@ h3{font-size:1.09rem}
 /* Account, settings and action review */
 dialog{width:min(460px,calc(100% - 28px));max-height:90dvh;padding:26px;overflow:auto;background:var(--panel);color:var(--text);box-shadow:0 25px 100px #06041340;border:1px solid var(--line);border-radius:22px}
 dialog::backdrop{background:#06051090;backdrop-filter:blur(6px)}
+#check-voice{margin:auto;padding:clamp(16px,5vw,26px)}
+#check-voice form,#voice-level-check{display:grid;gap:14px}
+#check-voice header,#check-voice dl div{display:flex;align-items:center;gap:10px}
+#check-voice dl{padding:10px 14px;background:var(--input);border-radius:12px;font-size:.92rem}
+#check-voice dl div{justify-content:space-between;padding:5px 0}
+#check-voice dd{color:var(--primary);font-weight:600}
+#check-voice p{color:var(--body)}
+#check-voice button,#check-meter{width:100%}
+#check-voice button{min-height:44px}
+#voice-level-check{gap:7px}
 dialog h2{font-size:1.5rem}
 dialog p,dialog small{font-size:.92rem;color:var(--muted);overflow-wrap:anywhere}
 .dialog-heading{display:flex;align-items:center;justify-content:space-between}

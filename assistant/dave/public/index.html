@@ -11,14 +11,31 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Dave">
   <title>dave.ai | Dave personal assistant</title>
-  <link rel="stylesheet" href="./assets/workspace.css">
+  <link rel="stylesheet" href="./assets/workspace.css?v=voice3">
   <link rel="stylesheet" href="./assets/settings.css">
-  <script type="module" src="./assets/workspace.js"></script>
+  <script type="module" src="./assets/workspace.js?v=voice3"></script>
   <script type="module" src="./assets/install.js"></script>
 </head>
 <body>
 <main>
   <p id="notice" role="status" class="notice"></p>
+  <dialog id="check-voice" aria-labelledby="voice-check-title">
+    <form method="dialog">
+      <header><img src="./assets/mark.svg" width="32" height="32" alt=""><h2 id="voice-check-title">Voice check</h2></header>
+      <p id="voice-guidance"></p>
+      <dl>
+        <div><dt>Microphone support</dt><dd id="capture-support"></dd></div>
+        <div><dt>Browser speech</dt><dd id="speech-support"></dd></div>
+      </dl>
+      <section id="voice-level-check">
+        <button type="button" class="subtle" id="check-input">Test microphone</button>
+        <meter hidden min="0" max="100" value="0" id="check-meter" aria-label="Microphone input level"></meter>
+        <p id="check-result" role="status">Optional six-second level check. Audio stays on this device.</p>
+      </section>
+      <small>Free mode uses basic tools for this visit. No AI credits needed. Your browser may process speech when you start voice chat.</small>
+      <button id="enter-free" type="submit" autofocus>Continue in free mode</button>
+    </form>
+  </dialog>
   <dialog id="install-help" aria-labelledby="install-title">
     <form method="dialog">
       <img src="./assets/mark.svg" width="42" height="42" alt="">

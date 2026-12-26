@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {setupConnections} from '../dave/public/connections.js';
+import {devicePreferences} from '../dave/public/preferences.js';
 import {clockReply, command, listReply, normalizeSpeech, reminderDialogue, spokenText, voiceContext} from '../dave/public/voice-dialogue.js';
 
 function fixture() {
@@ -875,6 +876,87 @@ test('a brief WebRTC disconnect recovers, a prolonged one releases the mic',asyn
   assert.match(el('call-status').textContent,/lost/);
   delete globalThis.RTCPeerConnection;
 });
+
+for(const failure of ['free link','session','live channel']){
+  test('voice uses only free tools after '+failure+' and never replays speech',async t=>{
+    t.mock.timers.enable({apis:['setTimeout']});
+    const el=fixture(), requests=[], inputs=[], replies=[];
+    let channel,stops=0,captures=0;
+    class Peer {
+      addTrack(){}
+      createDataChannel(){return channel={};}
+      createOffer(){return {sdp:'offer'};}
+      setLocalDescription(){}
+      setRemoteDescription(){}
+      close(){}
+    }
+    const previous=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+    const rtc=Object.getOwnPropertyDescriptor(globalThis,'RTCPeerConnection');
+    t.after(()=>{
+      if(previous)Object.defineProperty(globalThis,'navigator',previous);else delete globalThis.navigator;
+      if(rtc)Object.defineProperty(globalThis,'RTCPeerConnection',rtc);else delete globalThis.RTCPeerConnection;
+    });
+    globalThis.RTCPeerConnection=window.RTCPeerConnection=Peer;
+    window.navigator={platform:'iPhone',mediaDevices:{getUserMedia:async()=>{
+      captures++;
+      return {getTracks:()=>[{stop(){stops++;}}]};
+    }}};
+    Object.defineProperty(globalThis,'navigator',{configurable:true,value:window.navigator});
+    window.webkitSpeechRecognition=class {
+      start(){inputs.push(this);this.onstart();}
+      abort(){}
+      say(transcript){this.onresult({results:[{0:{transcript},isFinal:true}]});}
+    };
+    window.SpeechSynthesisUtterance=class {constructor(text){this.text=text;}};
+    window.speechSynthesis={cancel(){},resume(){},getVoices:()=>[{name:'Test',lang:'en-US',localService:true}],speak:u=>replies.push(u)};
+    const prefs=devicePreferences({freeOnEntry:failure==='free link'});
+    prefs.load('voice-test');
+    const fields=el('question').elements={memory:{checked:false},search:{checked:false}};
+    const tools=setupConnections(async(path,method,body)=>{
+      requests.push({path,body});
+      if(path==='/integrations/status')return {available:{voice:true,ai:true},email_verified:true};
+      if(path==='/voice/session'){
+        if(failure==='session')throw Object.assign(new Error('OpenAI API credits are exhausted. Check the organization’s billing balance.'),{status:502});
+        return {sdp:'answer'};
+      }
+      if(path==='/intelligence/ask')return {answer:'Forty two.'};
+      throw Error('Unexpected request');
+    },fn=>fn,()=>{},prefs);
+    const tap=()=>el('voice-call').onclick();
+    if(failure!=='free link'){
+      fields.search.checked=true;
+      await tap();
+      if(failure==='live channel')channel.onmessage({data:JSON.stringify({type:'error',error:{code:'credit_balance_exhausted'}})});
+      assert.equal(captures,1);
+      assert.equal(stops,1);
+      assert.equal(inputs.length,0);
+      assert.equal(fields.search.checked,false);
+      assert.equal(el('voice-call').textContent,'Talk to Dave');
+      assert.match(el('call-status').textContent,/free tools/);
+    }else tools.applyMode(false);
+    assert.equal(prefs.get().toolsOnly,true);
+    const before=requests.length;
+    await tap();
+    assert.equal(inputs.length,1);
+    inputs[0].say('What time is it?');
+    await settled();
+    assert.equal(replies.length,1);
+    assert.equal(requests.length,before);
+    replies[0].onend();
+    t.mock.timers.tick(350);
+    inputs[1].say('six times seven');
+    await settled();
+    assert.equal(requests.length,before+1);
+    assert.equal(requests.at(-1).path,'/intelligence/ask');
+    const data=requests.at(-1).body;
+    assert.equal(data.tools_only,true);
+    assert.equal(data.lookup_wikipedia,false);
+    assert.equal(data.provider,undefined);
+    assert.equal(data.include_saved_memory,undefined);
+    assert.equal(captures,failure==='free link'?0:1);
+    await tap();
+  });
+}
 
 test('browser speech keeps the transcript and recovers after exhausted credits', async t=>{
   const f=await browserFixture(t,async()=>{

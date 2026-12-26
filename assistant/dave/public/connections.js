@@ -1,8 +1,8 @@
 import { liveLimitMessage, needsCredits, startVoiceSample } from './voice-sample.js';
 import { clockReply, command, listReply, normalizeSpeech, reminderDialogue, speechSegments, spokenText, voiceContext } from './voice-dialogue.js';
-import { microphoneCheck } from './sound-check.js';
-import { setupDictation } from './dictation.js';
-import { devicePreferences } from './preferences.js';
+import { microphoneCheck } from './sound-check.js?v=voice3';
+import { setupDictation } from './dictation.js?v=voice3';
+import { devicePreferences } from './preferences.js?v=voice3';
 import { memoryIntent, recalledText } from './memory.js';
 
 export function setupConnections(api, run, submit, preferences=devicePreferences()) {
@@ -128,7 +128,6 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
   }
   const route=el('voice-route');
   const switchBrowser=el('switch-browser');
-  let offerBasic=false;
   function chooseBasic(){
     const toggle=el('setting-toolsOnly');
     toggle.checked=true;
@@ -141,22 +140,32 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     el('preview-voice').focus?.();
   };
   switchBrowser.onclick=()=>{
-    if(offerBasic){
-      chooseBasic();
-      el('voice-call').focus?.();
-      return;
-    }
     route.value='browser';
     route.onchange();
     updateVoiceButton();
     el('voice-call').focus?.();
   };
+  function recoverCredits(){
+    // Never replay a failed turn, reopen the microphone or forward speech to another AI.
+    preferences.useFreeTools();
+    el('setting-toolsOnly').checked=true;
+    const fields=el('question').elements;
+    if(fields?.search)fields.search.checked=false;
+    if(fields?.memory)fields.memory.checked=false;
+    el('setting-memory').checked=false;
+    applyMode(false);
+  }
   function offerVoiceChoice(message, available=true){
-    offerBasic=needsCredits(message);
     const speech=!!(window.SpeechRecognition||window.webkitSpeechRecognition);
-    const offer=available && (offerBasic || speech);
+    if(needsCredits(message)){
+      recoverCredits();
+      if(!speech)return dictation.offerInput('Live credits ran out. Basic tools are on for this visit.');
+      el('call-status').textContent='Live credits ran out. Tap Talk to '+assistantName()+' for free tools. Your browser may process speech.';
+      return;
+    }
+    const offer=available && speech;
     switchBrowser.hidden=!offer;
-    switchBrowser.textContent=offerBasic?'Use basic tools only':'Use browser voice';
+    switchBrowser.textContent='Use browser voice';
     el('call-status').textContent=message+(offer && speech?' Your browser can process speech for basic requests.':'');
   }
   function updateRoute(){
@@ -261,7 +270,9 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     el('app-line').textContent=s.reception.ready?
       'Calls '+(s.reception.calls?'on':'off')+' · WhatsApp '+(s.reception.whatsapp?'on':'off'):'No active line';
     if(!call && useBrowser && el('voice-note').hidden && !el('call-status').textContent) el('call-status').textContent=preferences.get().toolsOnly
-      ? 'Basic tools · Your browser may process speech.'
+      ? preferences.usingFreeTools?.()
+        ? 'Free voice for this visit · Tap Talk to '+assistantName()+'. Your browser may process speech.'
+        : 'Basic tools · Your browser may process speech.'
       : 'Browser voice · Dave listens after each reply. Your browser provider may process speech.';
     el('connection-status').textContent = `Email ${s.email_verified ? 'verified' : 'not verified'} · Mobile ${s.phone_verified ? 'verified' : 'not verified'} · Google ${s.google_connected ? 'connected' : 'not connected'}. Available: ${Object.entries(s.available).filter(([,v]) => v).map(([k]) => k).join(', ') || 'No external providers connected yet'}.`;
     el('google-tools').hidden = !s.google_connected;
@@ -981,6 +992,10 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
         if(request.aborted)return;
         if([429,502,503,504].includes(error.status)){
           if(freeAccount || preferences.get().toolsOnly)return say(error.message);
+          if(providerId()==='openai' && needsCredits(error.message) && preferences.useFreeTools){
+            recoverCredits();
+            return say('OpenAI credits are unavailable. Free tools are on for this visit. Try asking the time or a calculation.');
+          }
           const reason=providerId()==='openai' && /credits are exhausted|API billing|quota is unavailable/i.test(error.message)
             ? 'OpenAI credits are unavailable.' : 'I couldn’t get an AI reply.';
           return say(reason+' I can still read your tasks, check reminders or do a calculation.');
@@ -1139,7 +1154,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
           if(limit){
             stopVoice();
             offerVoiceChoice(limit);
-            el('voice-call').textContent='Retry call';
+            if(!needsCredits(limit))el('voice-call').textContent='Retry call';
             return;
           }
         }
@@ -1246,7 +1261,7 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
       }
       stopVoice();
       offerVoiceChoice(error.message,[429,502,503,504].includes(error.status));
-      el('voice-call').textContent=error.name==='NotAllowedError'?'Retry microphone':'Retry call';
+      if(!needsCredits(error.message))el('voice-call').textContent=error.name==='NotAllowedError'?'Retry microphone':'Retry call';
     }
   }
   function alarmLabel(){
@@ -1292,7 +1307,6 @@ export function setupConnections(api, run, submit, preferences=devicePreferences
     route.value='realtime';
     el('voice-route-row').hidden=el('live-sample-row').hidden=true;
     el('live-recovery').hidden=true;
-    offerBasic=false;
     liveInfo.textContent=el('preview-info').textContent='';
     for(const id of ['security-email','security-phone','app-google','app-mobile','app-line','app-model'])el(id).textContent='';
     el('mic-result').textContent='Six-second input check. No audio is saved or sent.';
